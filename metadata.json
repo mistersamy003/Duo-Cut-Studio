@@ -1,0 +1,6 @@
+{
+  "name": "Duo Cut Studio",
+  "description": "Éditeur vidéo dans le navigateur pour créer des vidéos YouTube Automation de plus de 5 minutes avec script IA, storyboard, voix off française, sous-titres animés et export vidéo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
