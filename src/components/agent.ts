@@ -1,5 +1,8 @@
 // Le curseur de l'assistant : il clique sur les vrais boutons de l'outil
-export type Plan = { topic: string; format: string; export: boolean };
+export type Plan = {
+  topics: string[]; format: string; export: boolean;
+  publish: "none" | "private" | "schedule" | "public"; date: string; time: string; everyDays: number;
+};
 export type Control = { paused: boolean; stopped: boolean };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -7,7 +10,8 @@ export async function runPlan(
   plan: Plan,
   control: Control,
   move: (x: number, y: number) => void,
-  log: (text: string) => void
+  log: (text: string) => void,
+  reset: () => void
 ) {
   const gate = async () => {
     while (control.paused && !control.stopped) await sleep(200);
@@ -36,15 +40,23 @@ export async function runPlan(
   const click = async (tag: string, label: string, ms?: number) =>
     (await point(`[data-agent="${tag}"]`, label, ms)).click();
 
+  const type = async (selector: string, value: string, label: string) => {
+    const el = (await point(selector, label)) as unknown as HTMLInputElement;
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  for (const [index, topic] of plan.topics.slice(0, 5).entries()) {
+  log(`Vidéo ${index + 1}/${plan.topics.length} : ${topic}`);
+  reset(); // ne jamais publier l'export de la vidéo précédente
   await click("open-auto", "J'ouvre la création automatique");
-  const input = (await point("#ai-topic", "J'écris le sujet")) as unknown as HTMLInputElement;
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, plan.topic);
-  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await type("#ai-topic", topic, "J'écris le sujet");
   await click("r" + plan.format, "Je choisis le format " + plan.format);
   await click("gen", "Je lance la génération du script");
   await sleep(1000);
   await click("inject", "J'ajoute les scènes à la timeline", 300000);
-  if (!plan.export) return;
+  if (!plan.export && plan.publish === "none") continue;
   await click("open-export", "J'ouvre l'export");
   await click("export", "Je lance l'export");
   await sleep(2000);
@@ -53,5 +65,29 @@ export async function runPlan(
     if (control.stopped) cancel.click(); // « Arrêter » annule aussi l'export
     await gate();
     await sleep(1000);
+  }
+  await click("close-export", "Je ferme l'export");
+  if (plan.publish === "none") continue;
+  await click("open-youtube", "J'ouvre YouTube (connectez votre chaîne si demandé)");
+  await type('[data-agent="title"]', topic.slice(0, 100), "J'écris le titre");
+  await type('[data-agent="desc"]', `${topic}\n\n#Bible #ParoleDeDieu #foi`, "J'écris la description");
+  await click("v-" + plan.publish, "Je choisis la visibilité");
+  if (plan.publish === "schedule") {
+    const day = new Date(`${plan.date}T12:00:00`);
+    day.setDate(day.getDate() + index * Math.max(1, plan.everyDays));
+    await type('[data-agent="date"]', day.toLocaleDateString("en-CA"), "Je choisis la date");
+    await type('[data-agent="time"]', plan.time, "Je choisis l'heure");
+  }
+  await click("publish", "Je prépare l'envoi", 600000);
+  if (plan.publish === "public") log("À vous : confirmez la publication publique.");
+  else await click("confirm", "J'envoie la vidéo");
+  for (let t = 0; !document.querySelector('[data-agent="published"]') || document.querySelector('[data-agent="confirm"]'); t++) {
+    await gate();
+    const failed = document.querySelector('[data-agent="upload-error"]');
+    if (failed) throw new Error(failed.textContent || "L'envoi a échoué.");
+    if (t > 3600) throw new Error("L'envoi n'a pas abouti.");
+    await sleep(1000);
+  }
+  await click("close-youtube", "Vidéo envoyée");
   }
 }

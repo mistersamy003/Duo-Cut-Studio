@@ -65,6 +65,7 @@ app.post("/api/generate-script", async (req, res) => {
 
     const systemInstruction = [
       "Tu es un scénariste YouTube Automation senior et réalisateur de montage vidéo.",
+      "Vidéo chrétienne : relie tout le script à la Parole de Dieu, avec des références bibliques exactes. Cite uniquement la traduction Louis Segond 1910, et paraphrase en cas de doute. N\'invente jamais de verset.",
       "Tu crées des scripts en français ultra-engageants conçus pour maximiser la rétention sur des vidéos YouTube de plus de 5 minutes.",
       "Règles strictes :",
       `- Génère exactement ${sceneCount} scènes séquentielles.`,
@@ -546,21 +547,25 @@ Propose les textes courts et les prompts d'illustrations cartoon 2D pour les 3 f
   }
 });
 
-const ASSISTANT_PROMPT = `Tu es l'assistant de Duo Cut Studio, expert en montage vidéo YouTube. Réponds en français, brièvement, sans Markdown.
-Tu peux créer UNE vidéo à la fois : script et scènes ajoutés à la timeline (remplace le montage actuel), puis export si demandé. Tu ne peux pas encore enchaîner une série ni publier : dis-le.
-Pose une question à la fois (sujet, format 16:9 ou 9:16, ton, export ou non). Quand tout est connu, récapitule, mets ready à true et invite à toucher « Lancer ».
-Dans heard, transcris le message audio s'il y en a un, sinon laisse vide.`;
+const ASSISTANT_PROMPT = `Tu es l'assistant de Duo Cut Studio, expert en montage de vidéos YouTube chrétiennes. Réponds en français, en 2 phrases maximum, sans Markdown.
+RÈGLE : chaque vidéo a un lien avec la Parole de Dieu. Pour tout sujet profane, propose un angle biblique avec un passage. Chaque entrée de topics contient le sujet et sa référence biblique (moins de 100 caractères).
+Tu peux créer 1 à 5 vidéos à la suite (scènes, export) puis les envoyer sur YouTube. Demande ce qui manque, une question à la fois : sujets, format, publication (none, private, schedule, public) ; pour schedule : première date, heure, intervalle en jours.
+Quand tout est connu, récapitule, mets ready à true et invite à toucher « Lancer ». Dans heard, transcris l'audio s'il y en a un, sinon laisse vide.`;
 const ASSISTANT_SCHEMA = {
   type: "object",
   properties: {
     heard: { type: "string" },
     reply: { type: "string" },
     ready: { type: "boolean" },
-    topic: { type: "string" },
+    topics: { type: "array", items: { type: "string" } },
+    publish: { type: "string", enum: ["none", "private", "schedule", "public"] },
+    date: { type: "string", description: "AAAA-MM-JJ" },
+    time: { type: "string", description: "HH:MM" },
+    everyDays: { type: "integer" },
     format: { type: "string", enum: ["16:9", "9:16"] },
     export: { type: "boolean" },
   },
-  required: ["heard", "reply", "ready", "topic", "format", "export"],
+  required: ["heard", "reply", "ready", "topics", "format", "export", "publish", "date", "time", "everyDays"],
 };
 
 app.post("/api/chat", express.json(), async (req, res) => {
@@ -574,9 +579,9 @@ app.post("/api/chat", express.json(), async (req, res) => {
     .join("\n");
   try {
     const interaction = await ai().interactions.create({
-      model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+      model: process.env.GEMINI_CHAT_MODEL || "gemini-3.5-flash-lite",
       store: false,
-      system_instruction: ASSISTANT_PROMPT,
+      system_instruction: `${ASSISTANT_PROMPT}\nDate du jour : ${new Date().toLocaleDateString("en-CA")}.`,
       input: [
         { type: "text", text: `Conversation :\n${history}` },
         ...(typeof req.body?.audio === "string" ? [{ type: "audio" as const, data: req.body.audio, mime_type: "audio/wav" as const }] : []),

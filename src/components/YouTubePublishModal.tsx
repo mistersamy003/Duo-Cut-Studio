@@ -55,7 +55,7 @@ export const YouTubePublishModal: React.FC = () => {
   const [title, setTitle] = useState(project.projectName);
   const [titleIdeas, setTitleIdeas] = useState<string[]>([]);
   const [description, setDescription] = useState("");
-  const [tagsInput, setTagsInput] = useState("histoire, mystère, documentaire, atlantis, énigme");
+  const [tagsInput, setTagsInput] = useState("Bible, Parole de Dieu, foi, Jésus, prière");
   const [pinnedComment, setPinnedComment] = useState("");
   const [categoryId, setCategoryId] = useState("27");
   const [generatingSeo, setGeneratingSeo] = useState(false);
@@ -455,7 +455,7 @@ export const YouTubePublishModal: React.FC = () => {
                   id="yt-title"
                   type="text"
                   maxLength={100}
-                  value={title}
+                  data-agent="title" value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   className="w-full bg-[#111115] border border-[#2F2F39] rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#7C5CFF]"
                 />
@@ -484,7 +484,7 @@ export const YouTubePublishModal: React.FC = () => {
                   id="yt-desc"
                   rows={7}
                   maxLength={5000}
-                  value={description}
+                  data-agent="desc" value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   className="w-full bg-[#111115] border border-[#2F2F39] rounded-lg p-3 text-xs text-[#E4E4E7] leading-relaxed outline-none focus:border-[#7C5CFF] resize-none"
                 />
@@ -622,7 +622,7 @@ export const YouTubePublishModal: React.FC = () => {
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setVisibilityMode(opt.id)}
+                      data-agent={"v-" + opt.id} onClick={() => setVisibilityMode(opt.id)}
                       className={`py-1.5 px-2 rounded-md text-[11px] font-medium border transition-colors ${
                         visibilityMode === opt.id
                           ? "bg-[#242136] border-[#7C5CFF] text-white"
@@ -637,13 +637,13 @@ export const YouTubePublishModal: React.FC = () => {
                 {visibilityMode === "schedule" && (
                   <div className="grid grid-cols-2 gap-1.5 pt-1">
                     <input
-                      type="date"
+                      data-agent="date" type="date"
                       value={scheduleDate}
                       onChange={(e) => setScheduleDate(e.target.value)}
                       className="bg-[#111115] border border-[#2F2F39] rounded px-2 py-1.5 text-[11px] text-white outline-none"
                     />
                     <input
-                      type="time"
+                      data-agent="time" type="time"
                       value={scheduleTime}
                       onChange={(e) => setScheduleTime(e.target.value)}
                       className="bg-[#111115] border border-[#2F2F39] rounded px-2 py-1.5 text-[11px] text-white outline-none"
@@ -673,6 +673,8 @@ export const YouTubePublishModal: React.FC = () => {
             </div>
           )}
 
+          {uploadError && (<span data-agent="upload-error" hidden>{uploadError}</span>)}
+          {publishedInfo && (<span data-agent="published" hidden />)}
           {uploadError && (
             <div className="p-3 rounded-lg bg-rose-950/40 border border-rose-500/40 text-xs text-rose-200 flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
@@ -718,7 +720,7 @@ export const YouTubePublishModal: React.FC = () => {
           <div className="flex items-center gap-2 ml-auto">
             <button
               type="button"
-              onClick={() => setYoutubeModalOpen(false)}
+              data-agent="close-youtube" onClick={() => setYoutubeModalOpen(false)}
               className="px-4 py-2 rounded-lg text-xs font-medium text-[#A1A1AA] hover:text-white hover:bg-[#22222A]"
             >
               Fermer
@@ -726,7 +728,7 @@ export const YouTubePublishModal: React.FC = () => {
             <button
               type="button"
               disabled={!token || !exportedVideoBlob || uploading || !title.trim()}
-              onClick={() => setConfirmOpen(true)}
+              data-agent="publish" onClick={() => setConfirmOpen(true)}
               className="flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-[#DC2626] hover:bg-[#EF4444] disabled:opacity-40 text-white transition-colors"
             >
               <Calendar className="w-3.5 h-3.5" />
@@ -767,7 +769,7 @@ export const YouTubePublishModal: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={handleConfirmPublish}
+                data-agent="confirm" onClick={handleConfirmPublish}
                 className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#DC2626] hover:bg-[#EF4444] text-white"
               >
                 Confirmer et envoyer

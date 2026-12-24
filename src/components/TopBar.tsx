@@ -209,7 +209,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
-          onClick={() => setYoutubeModalOpen(true)}
+          data-agent="open-youtube" onClick={() => setYoutubeModalOpen(true)}
           title="Publier sur YouTube"
           className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs font-semibold bg-[#DC2626] hover:bg-[#EF4444] text-white transition-colors whitespace-nowrap shrink-0"
         >

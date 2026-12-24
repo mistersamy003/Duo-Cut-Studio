@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Mic, Send, Square, Wand2 } from "lucide-react";
+import { useEditor } from "../store/useEditorStore";
 import { Control, Plan, runPlan } from "./agent";
 
 // Convertit l'enregistrement en WAV 16 kHz mono, en base64
@@ -37,6 +38,7 @@ export const AssistantChat: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
 
+  const { setExportedVideoBlob } = useEditor();
   const [plan, setPlan] = useState<Plan | null>(null);
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -60,7 +62,7 @@ export const AssistantChat: React.FC = () => {
     const say = (text: string) => setMessages((m) => [...m, { role: "assistant", text }]);
     (window as any).duocut.keepAwake(true);
     try {
-      await runPlan(plan, control.current, (x, y) => setCursor({ x, y }), (t) => { setStep(t); say(t); });
+      await runPlan(plan, control.current, (x, y) => setCursor({ x, y }), (t) => { setStep(t); say(t); }, () => setExportedVideoBlob(null));
       say("Terminé.");
     } catch (err) {
       say((err as Error).message);
@@ -96,7 +98,7 @@ export const AssistantChat: React.FC = () => {
         const loud = Math.sqrt(wave.reduce((sum, v) => sum + v * v, 0) / wave.length) > 0.02;
         if (loud) spoke = true;
         quiet = loud ? 0 : quiet + 100;
-        if (handsfree.current && spoke && quiet > 1500 && rec.state === "recording") rec.stop();
+        if (handsfree.current && spoke && quiet > 900 && rec.state === "recording") rec.stop();
       }, 100);
       const wasHandsfree = handsfree.current;
       rec.ondataavailable = (e) => chunks.push(e.data);
@@ -263,7 +265,11 @@ export const AssistantChat: React.FC = () => {
         )}
         {plan && !running && (
           <button type="button" onClick={launch} className="w-full rounded-lg bg-green-600 py-2 font-semibold">
-            Lancer : {plan.topic} ({plan.format}{plan.export ? ", avec export" : ""})
+            Lancer {plan.topics.length} vidéo(s) ({plan.format})
+            {plan.publish === "schedule" && ` , programmées dès le ${plan.date} à ${plan.time}, tous les ${plan.everyDays} j`}
+            {plan.publish === "private" && ", envoi en privé"}
+            {plan.publish === "public" && ", publication publique à confirmer"}
+            <span className="block font-normal">{plan.topics.join(" • ")}</span>
           </button>
         )}
         <div ref={end} />
