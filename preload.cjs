@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('duocut', {
     ipcRenderer.on('downloads:image', listener);
     return () => ipcRenderer.removeListener('downloads:image', listener);
   },
+  checkUpdate: () => ipcRenderer.invoke('update:check'),
   startUpdate: () => ipcRenderer.invoke('update:start'),
   onUpdate: (run) => {
     const listener = (_e, state) => run(state);

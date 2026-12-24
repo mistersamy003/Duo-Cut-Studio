@@ -4,6 +4,13 @@ export type Plan = {
   publish: "none" | "private" | "schedule" | "public"; date: string; time: string; everyDays: number;
 };
 export type Control = { paused: boolean; stopped: boolean };
+// Liste des tâches affichée dans le chat (même ordre que runPlan)
+export const tasksFor = (plan: Plan) =>
+  plan.topics.slice(0, 5).flatMap((topic, i) =>
+    [`Script : ${topic}`, "Ajout des scènes", "Contrôle visuel et réglages",
+      ...(plan.export || plan.publish !== "none" ? ["Export"] : []),
+      ...(plan.publish !== "none" ? ["Envoi sur YouTube"] : [])].map((t) => `${i + 1}. ${t}`));
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function runPlan(
@@ -11,7 +18,9 @@ export async function runPlan(
   control: Control,
   move: (x: number, y: number) => void,
   log: (text: string) => void,
-  reset: () => void
+  reset: () => void,
+  next: () => void,
+  review: () => Promise<void>
 ) {
   const gate = async () => {
     while (control.paused && !control.stopped) await sleep(200);
@@ -55,7 +64,12 @@ export async function runPlan(
   await click("r" + plan.format, "Je choisis le format " + plan.format);
   await click("gen", "Je lance la génération du script");
   await sleep(1000);
+  next();
   await click("inject", "J'ajoute les scènes à la timeline", 300000);
+  next();
+  await gate();
+  await review();
+  next();
   if (!plan.export && plan.publish === "none") continue;
   await click("open-export", "J'ouvre l'export");
   await click("export", "Je lance l'export");
@@ -67,6 +81,7 @@ export async function runPlan(
     await sleep(1000);
   }
   await click("close-export", "Je ferme l'export");
+  next();
   if (plan.publish === "none") continue;
   await click("open-youtube", "J'ouvre YouTube (connectez votre chaîne si demandé)");
   await type('[data-agent="title"]', topic.slice(0, 100), "J'écris le titre");
@@ -89,5 +104,6 @@ export async function runPlan(
     await sleep(1000);
   }
   await click("close-youtube", "Vidéo envoyée");
+  next();
   }
 }

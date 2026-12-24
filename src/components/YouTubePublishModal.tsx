@@ -54,6 +54,8 @@ export const YouTubePublishModal: React.FC = () => {
   // SEO metadata
   const [title, setTitle] = useState(project.projectName);
   const [titleIdeas, setTitleIdeas] = useState<string[]>([]);
+  // Le titre suit le projet (sinon l'ancien titre reste affiché)
+  React.useEffect(() => setTitle(project.projectName), [project.projectName]);
   const [description, setDescription] = useState("");
   const [tagsInput, setTagsInput] = useState("Bible, Parole de Dieu, foi, Jésus, prière");
   const [pinnedComment, setPinnedComment] = useState("");

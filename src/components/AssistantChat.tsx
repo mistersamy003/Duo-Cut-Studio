@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Mic, Send, Square, Wand2 } from "lucide-react";
 import { useEditor } from "../store/useEditorStore";
-import { Control, Plan, runPlan } from "./agent";
+import { Control, Plan, runPlan, tasksFor } from "./agent";
+import { reviewScenes } from "./review";
+import { Check, Loader2 } from "lucide-react";
 
 // Convertit l'enregistrement en WAV 16 kHz mono, en base64
 async function toWav(blob: Blob) {
@@ -38,7 +40,13 @@ export const AssistantChat: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
 
-  const { setExportedVideoBlob } = useEditor();
+  const { setExportedVideoBlob, project, dispatch } = useEditor();
+  const scenes = useRef(project.scenes);
+  scenes.current = project.scenes;
+  const [tasks, setTasks] = useState<string[]>([]);
+  const [current, setCurrent] = useState(0);
+  const [choices, setChoices] = useState<{ list: string[]; multi: boolean }>({ list: [], multi: false });
+  const [picked, setPicked] = useState<string[]>([]);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -58,12 +66,26 @@ export const AssistantChat: React.FC = () => {
     control.current = { paused: false, stopped: false };
     setPaused(false);
     setRunning(true);
+    setTasks(tasksFor(plan));
+    setCurrent(0);
+    const review = async () => {
+      try {
+        const list = scenes.current;
+        const { seen, fixes } = await reviewScenes(list);
+        for (const { n, note, ...patch } of fixes)
+          if (list[n]) dispatch({ type: "UPDATE_SCENE", id: list[n].id, patch });
+        const notes = fixes.filter((f) => f.note).map((f) => `Scène ${f.n + 1} : ${f.note}`);
+        say([`${seen} image(s) regardée(s), ${fixes.length} scène(s) réglée(s). Le son n'est pas contrôlé.`, ...notes].join("\n"));
+      } catch (err) {
+        say((err as Error).message);
+      }
+    };
     setPlan(null);
     const say = (text: string) => setMessages((m) => [...m, { role: "assistant", text }]);
     (window as any).duocut.keepAwake(true);
     (window as any).duocutBusy = true;
     try {
-      await runPlan(plan, control.current, (x, y) => setCursor({ x, y }), (t) => { setStep(t); say(t); }, () => setExportedVideoBlob(null));
+      await runPlan(plan, control.current, (x, y) => setCursor({ x, y }), (t) => { setStep(t); say(t); }, () => setExportedVideoBlob(null), () => setCurrent((c) => c + 1), review);
       say("Terminé.");
     } catch (err) {
       say((err as Error).message);
@@ -173,6 +195,8 @@ export const AssistantChat: React.FC = () => {
       const said: Message[] = audio ? [{ role: "user", text: data.heard }] : [];
       setMessages((m) => [...m, ...said, { role: "assistant", text: data.reply }]);
       setPlan(data.ready ? data : null);
+      setChoices({ list: data.options || [], multi: data.multi });
+      setPicked([]);
       speak(data.reply);
     } catch (err) {
       const e = err as Error;
@@ -185,12 +209,13 @@ export const AssistantChat: React.FC = () => {
 
   listen.current = record;
 
-  const send = () => {
-    if (!draft.trim() || busy) return;
-    const history: Message[] = [...messages, { role: "user", text: draft.trim() }];
+  const send = (value = draft) => {
+    if (!value.trim() || busy) return;
+    setChoices({ list: [], multi: false });
+    const history: Message[] = [...messages, { role: "user", text: value.trim() }];
     setMessages(history);
     setDraft("");
-    command(draft);
+    command(value);
     ask(history);
   };
 
@@ -259,6 +284,35 @@ export const AssistantChat: React.FC = () => {
             {m.text}
           </div>
         ))}
+        {!busy && choices.list.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {choices.list.map((o) => (
+              <button key={o} type="button" aria-pressed={picked.includes(o)}
+                onClick={() => choices.multi
+                  ? setPicked((p) => (p.includes(o) ? p.filter((x) => x !== o) : [...p, o]))
+                  : send(o)}
+                className={`rounded-full border border-[#7C5CFF] px-3 py-1 ${picked.includes(o) ? "bg-[#7C5CFF]" : ""}`}>
+                {o}
+              </button>
+            ))}
+            {choices.multi && (
+              <button type="button" disabled={!picked.length} onClick={() => send(picked.join(", "))}
+                className="rounded-full bg-green-600 px-3 py-1 disabled:opacity-40">Valider</button>
+            )}
+          </div>
+        )}
+        {tasks.length > 0 && (
+          <ul aria-label="Tâches" className="space-y-1 rounded-lg bg-[#0F0F12] p-2">
+            {tasks.map((t, i) => (
+              <li key={i} className={`flex items-center gap-2 ${i < current ? "line-through text-gray-500" : i === current && running ? "text-[#A78BFA] font-semibold" : "text-white"}`}>
+                {i < current ? <Check className="w-3 h-3 shrink-0" />
+                  : i === current && running ? <Loader2 className={`w-3 h-3 shrink-0 ${paused ? "" : "animate-spin"}`} />
+                  : <span className="w-3 shrink-0">•</span>}
+                {t}
+              </li>
+            ))}
+          </ul>
+        )}
         {busy && <div className="text-[#A1A1AA]">Réflexion…</div>}
         {error && (
           <div role="alert" className="text-red-400">
@@ -284,7 +338,7 @@ export const AssistantChat: React.FC = () => {
           className={`px-2 rounded ${recording ? "bg-red-600 animate-pulse" : "bg-[#27272F]"}`}>
           {recording ? <Square className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
         </button>
-        <button type="button" onClick={busy ? () => request.current?.abort() : send}
+        <button type="button" onClick={busy ? () => request.current?.abort() : () => send()}
           className="px-3 rounded bg-[#7C5CFF]">
           {busy ? "Arrêter" : "Envoyer"}
         </button>

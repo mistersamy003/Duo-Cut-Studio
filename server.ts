@@ -550,12 +550,15 @@ Propose les textes courts et les prompts d'illustrations cartoon 2D pour les 3 f
 const ASSISTANT_PROMPT = `Tu es l'assistant de Duo Cut Studio, expert en montage de vidéos YouTube chrétiennes. Réponds en français, en 2 phrases maximum, sans Markdown.
 RÈGLE : chaque vidéo a un lien avec la Parole de Dieu. Pour tout sujet profane, propose un angle biblique avec un passage. Chaque entrée de topics contient le sujet et sa référence biblique (moins de 100 caractères).
 Tu peux créer 1 à 5 vidéos à la suite (scènes, export) puis les envoyer sur YouTube. Demande ce qui manque, une question à la fois : sujets, format, publication (none, private, schedule, public) ; pour schedule : première date, heure, intervalle en jours.
+Pour chaque question à réponses prévisibles, propose 2 à 5 options courtes (multi à true si plusieurs choix possibles), sinon options vide.
 Quand tout est connu, récapitule, mets ready à true et invite à toucher « Lancer ». Dans heard, transcris l'audio s'il y en a un, sinon laisse vide.`;
 const ASSISTANT_SCHEMA = {
   type: "object",
   properties: {
     heard: { type: "string" },
     reply: { type: "string" },
+    options: { type: "array", items: { type: "string" } },
+    multi: { type: "boolean" },
     ready: { type: "boolean" },
     topics: { type: "array", items: { type: "string" } },
     publish: { type: "string", enum: ["none", "private", "schedule", "public"] },
@@ -565,8 +568,40 @@ const ASSISTANT_SCHEMA = {
     format: { type: "string", enum: ["16:9", "9:16"] },
     export: { type: "boolean" },
   },
-  required: ["heard", "reply", "ready", "topics", "format", "export", "publish", "date", "time", "everyDays"],
+  required: ["heard", "reply", "options", "multi", "ready", "topics", "format", "export", "publish", "date", "time", "everyDays"],
 };
+
+const TRANSITIONS = ["crossfade", "zoom-burst", "whip-pan", "slide", "flash", "cut"];
+const MOTIONS = ["zoom-in", "zoom-out", "pan-left", "pan-right", "static"];
+
+app.post("/api/review", express.json(), async (req, res) => {
+  try {
+    const { scenes = [], images = [] } = req.body || {};
+    const num = { type: "integer" };
+    const interaction = await ai().interactions.create({
+      model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+      store: false,
+      system_instruction: "Tu es un monteur vidéo professionnel. Regarde les images et le récit, puis corrige chaque scène : transition sobre (crossfade par défaut, flash ou zoom-burst seulement aux moments forts), mouvement varié, luminosité, contraste et saturation cohérents (100 = neutre, entre 85 et 120). Dans note, signale en une phrase une image incohérente avec le récit, sinon laisse vide.",
+      input: [
+        { type: "text", text: JSON.stringify(scenes) },
+        ...images.slice(0, 12).flatMap((i: any) => [
+          { type: "text" as const, text: `Image de la scène ${i.n}` },
+          { type: "image" as const, data: String(i.data), mime_type: "image/jpeg" as const },
+        ]),
+      ],
+      response_format: { type: "text", mime_type: "application/json", schema: {
+        type: "array", items: { type: "object", properties: {
+          n: num, transition: { type: "string", enum: TRANSITIONS }, motion: { type: "string", enum: MOTIONS },
+          brightness: num, contrast: num, saturation: num, note: { type: "string" },
+        }, required: ["n", "transition", "motion", "brightness", "contrast", "saturation", "note"] },
+      } },
+    });
+    res.json(JSON.parse(interaction.output_text || "[]"));
+  } catch (err: any) {
+    console.error("[/api/review]", err?.message);
+    res.status(500).json({ message: "Contrôle visuel indisponible." });
+  }
+});
 
 app.post("/api/chat", express.json(), async (req, res) => {
   if (!process.env.GEMINI_API_KEY) {

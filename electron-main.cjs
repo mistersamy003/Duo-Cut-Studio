@@ -71,9 +71,11 @@ function setupUpdates(win) {
   autoUpdater.on('update-available', (info) => send('available', (version = info.version)));
   autoUpdater.on('download-progress', (p) => send('progress', Math.round(p.percent)));
   autoUpdater.on('update-downloaded', () => autoUpdater.quitAndInstall(true, true));
-  autoUpdater.on('error', () => version && send('error'));
+  autoUpdater.on('error', () => send('error'));
+  autoUpdater.on('update-not-available', () => send('none'));
   ipcMain.handle('update:start', () => autoUpdater.downloadUpdate().catch(() => {}));
-  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  const check = () => (app.isPackaged ? autoUpdater.checkForUpdates().catch(() => {}) : send('none'));
+  ipcMain.handle('update:check', () => { check(); });
   check();
   setInterval(check, 3600000);
 }
@@ -108,7 +110,7 @@ async function startApp() {
   await mainWindow.loadURL(url);
 
   setupDownloads(mainWindow);
-  if (app.isPackaged) setupUpdates(mainWindow);
+  setupUpdates(mainWindow);
 }
 
 // Une seule instance : un second lancement ramène la fenêtre existante
