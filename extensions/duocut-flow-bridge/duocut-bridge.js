@@ -2,7 +2,7 @@
 (() => {
   const announce = () => {
     window.postMessage(
-      { source: 'DUOCUT_FLOW_EXT', type: 'DUOCUT_EXT_READY', version: '1.2.0' },
+      { source: 'DUOCUT_FLOW_EXT', type: 'DUOCUT_EXT_READY', version: '1.3.0' },
       '*'
     );
   };

@@ -1,8 +1,10 @@
 import { useNarration } from "./useNarration";
+import { getCachedNarrationCount, type NarrationCountdown } from "../engine/narrate";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   ExternalLink,
@@ -11,6 +13,7 @@ import {
   Lock,
   Play,
   Scissors,
+  Square,
   Trash2,
   Upload,
   Volume2,
@@ -63,6 +66,10 @@ export const VoiceStudioTab: React.FC = () => {
   const narrate = useNarration();
   const [narration, setNarration] = useState("");
   const [geminiVoice, setGeminiVoice] = useState("Charon");
+  const [countdown, setCountdown] = useState<NarrationCountdown | null>(null);
+  const [cachedScenes, setCachedScenes] = useState(0);
+  const abortNarrationRef = useRef<AbortController | null>(null);
+  const skipWaitRef = useRef<(() => void) | null>(null);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -74,6 +81,10 @@ export const VoiceStudioTab: React.FC = () => {
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    setCachedScenes(getCachedNarrationCount(project, geminiVoice));
+  }, [project.scenes, geminiVoice]);
 
   useEffect(() => {
     const loadVoices = () => setVoices(ttsEngine.getVoices());
@@ -131,13 +142,36 @@ export const VoiceStudioTab: React.FC = () => {
 
   const narrateAll = async () => {
     setErrorMsg(null);
+    setCountdown(null);
+    const controller = new AbortController();
+    abortNarrationRef.current = controller;
     try {
-      await narrate(setNarration);
-      showToast("Voix off de toutes les scènes prête");
+      await narrate(setNarration, undefined, {
+        voiceId: geminiVoice,
+        signal: controller.signal,
+        skipWaitRef,
+        onCountdown: setCountdown,
+        onCacheProgress: (count) => setCachedScenes(count),
+      });
+      showToast("Voix off de toutes les scènes prête ✓");
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      const msg = (err as Error)?.message || "Erreur lors de la génération de la voix off.";
+      setErrorMsg(msg);
+      setCachedScenes(getCachedNarrationCount(project, geminiVoice));
+    } finally {
+      abortNarrationRef.current = null;
+      skipWaitRef.current = null;
+      setCountdown(null);
+      setNarration("");
     }
-    setNarration("");
+  };
+
+  const stopNarration = () => {
+    abortNarrationRef.current?.abort();
+  };
+
+  const resumeNow = () => {
+    skipWaitRef.current?.();
   };
 
   const callServerTts = async (targetProvider: "gemini" | "elevenlabs" | "minimax", text: string) => {
@@ -426,21 +460,82 @@ export const VoiceStudioTab: React.FC = () => {
         </p>
       </div>
 
-      {/* Fallback toggle */}
+      {/* Gemini batch narration with resume & live quota countdown */}
       {provider === "gemini" && (
-          <button type="button" disabled={Boolean(narration)} onClick={narrateAll}
-            className="w-full rounded-lg bg-gradient-to-r from-[#7C5CFF] to-[#3B82F6] py-2 text-xs font-semibold text-white disabled:opacity-60">
-            {narration || "Voix off de toutes les scènes"}
-          </button>
-        )}
-        {provider === "gemini" && (
+        <div className="space-y-2">
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              disabled={Boolean(narration)}
+              onClick={narrateAll}
+              className="flex-1 rounded-lg bg-gradient-to-r from-[#7C5CFF] to-[#3B82F6] py-2 px-3 text-xs font-semibold text-white disabled:opacity-70 flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              {narration ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : <Play className="w-3.5 h-3.5 shrink-0" />}
+              <span className="truncate">
+                {narration
+                  ? narration
+                  : cachedScenes > 0 && cachedScenes < project.scenes.length
+                    ? `Continuer (${cachedScenes}/${project.scenes.length} prêtes)`
+                    : "Voix off de toutes les scènes"}
+              </span>
+            </button>
+            {narration && (
+              <button
+                type="button"
+                onClick={stopNarration}
+                title="Mettre en pause et garder les scènes déjà prêtes"
+                className="rounded-lg bg-[#272732] hover:bg-rose-600/80 border border-[#383847] px-2.5 text-xs font-semibold text-white flex items-center gap-1 shrink-0"
+              >
+                <Square className="w-3 h-3" /> Stop
+              </button>
+            )}
+          </div>
+
+          {countdown && (
+            <div className="p-2.5 rounded-lg bg-[#161529] border border-[#7C5CFF]/60 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="flex items-center gap-1.5 text-[#E4E4E7] font-medium">
+                  <Clock className="w-3.5 h-3.5 text-[#A78BFA] shrink-0" />
+                  Quota Gemini (scène {countdown.sceneIndex + 1}/{countdown.totalScenes})
+                </span>
+                <span className="font-mono-time text-sm font-bold text-[#38BDF8] tabular-nums">
+                  {countdown.secondsLeft} s
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-[#24243A] overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-[#7C5CFF] to-[#38BDF8] transition-all duration-1000 ease-linear"
+                  style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(100, ((countdown.totalSeconds - countdown.secondsLeft) / Math.max(1, countdown.totalSeconds)) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-[#A1A1AA]">
+                  Reprise automatique à 0 s · tentative {countdown.attempt}
+                </span>
+                <button
+                  type="button"
+                  onClick={resumeNow}
+                  className="px-2 py-1 rounded bg-[#7C5CFF] hover:bg-[#8E71FF] text-[10px] font-semibold text-white whitespace-nowrap shrink-0"
+                >
+                  Reprendre maintenant
+                </button>
+              </div>
+            </div>
+          )}
+
           <select aria-label="Voix Gemini" value={geminiVoice} onChange={(e) => setGeminiVoice(e.target.value)}
             className="w-full rounded-lg bg-[#131317] border border-[#27272A] p-2 text-xs text-white">
             {[["Charon", "posée, informative"], ["Kore", "ferme"], ["Aoede", "légère"], ["Sulafat", "chaleureuse"], ["Puck", "enjouée"], ["Gacrux", "mûre"]].map(([v, d]) => (
               <option key={v} value={v}>{v} : {d}</option>
             ))}
           </select>
-        )}
+        </div>
+      )}
         <label className="flex items-center justify-between text-[11px] text-[#D4D4D8] cursor-pointer">
         <span>Bascule auto (ElevenLabs → MiniMax → Gratuit)</span>
         <input

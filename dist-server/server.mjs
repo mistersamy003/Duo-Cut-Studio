@@ -204,11 +204,40 @@ async function geminiSpeech(body, res) {
       generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { voice: /^[A-Za-z]+$/.test(body.voiceId) ? body.voiceId : "Charon" } } }
     })
   });
-  const data = await upstream.json();
+  const data = await upstream.json().catch(() => ({}));
   const audio = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
   if (!audio?.data) {
-    console.error("[tts gemini]", data?.error?.message);
-    res.status(upstream.ok ? 502 : upstream.status).json({ message: upstream.status === 429 ? "Quota de voix Gemini atteint." : "Gemini n'a pas produit la voix." });
+    const errMsg = String(data?.error?.message || "");
+    console.error("[tts gemini]", errMsg);
+    if (upstream.status === 429 || errMsg.includes("RESOURCE_EXHAUSTED")) {
+      let retryAfterSec = 0;
+      const hdr = Number(upstream.headers.get("retry-after"));
+      if (Number.isFinite(hdr) && hdr > 0) retryAfterSec = Math.ceil(hdr);
+      if (!retryAfterSec && Array.isArray(data?.error?.details)) {
+        for (const d of data.error.details) {
+          const delay = String(d?.retryDelay || "");
+          const m = delay.match(/(\d+(?:\.\d+)?)s/i);
+          if (m) {
+            retryAfterSec = Math.ceil(Number(m[1]));
+            break;
+          }
+        }
+      }
+      if (!retryAfterSec) {
+        const m = errMsg.match(/retry in\s+(\d+(?:\.\d+)?)\s*s/i) || errMsg.match(/(\d+(?:\.\d+)?)\s*second/i);
+        if (m) retryAfterSec = Math.ceil(Number(m[1]));
+      }
+      retryAfterSec = Math.max(5, Math.min(120, (retryAfterSec || 30) + 2));
+      res.status(429).json({
+        error: "RATE_LIMITED",
+        retryAfterSec,
+        message: `Quota de voix Gemini atteint. Reprise automatique dans ${retryAfterSec} s\u2026`
+      });
+      return;
+    }
+    res.status(upstream.ok ? 502 : upstream.status).json({
+      message: "Gemini n'a pas produit la voix."
+    });
     return;
   }
   let buffer = Buffer.from(audio.data, "base64");
@@ -232,6 +261,10 @@ async function geminiSpeech(body, res) {
 }
 var pendingFlowQueue = null;
 var pendingFlowImages = [];
+var lastFlowExtensionPingAt = 0;
+function isFlowExtensionAlive() {
+  return Date.now() - lastFlowExtensionPingAt < 1e4;
+}
 function setFlowCors(req, res) {
   const origin = String(req.headers.origin || "");
   if (origin.startsWith("chrome-extension://") || origin.startsWith("https://labs.google") || origin.startsWith("https://flow.google") || origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1")) {
@@ -267,11 +300,26 @@ app.post("/api/flow/queue", (req, res) => {
       prompt: String(it.prompt || "")
     }))
   };
-  res.json({ ok: true, queueId: pendingFlowQueue.queueId });
+  res.json({
+    ok: true,
+    queueId: pendingFlowQueue.queueId,
+    extensionAlive: isFlowExtensionAlive()
+  });
 });
 app.get("/api/flow/queue", (req, res) => {
   if (setFlowCors(req, res)) return;
+  lastFlowExtensionPingAt = Date.now();
   res.json(pendingFlowQueue || { items: [] });
+});
+app.options("/api/flow/status", (req, res) => {
+  setFlowCors(req, res);
+});
+app.get("/api/flow/status", (req, res) => {
+  if (setFlowCors(req, res)) return;
+  res.json({
+    extensionAlive: isFlowExtensionAlive(),
+    lastPingAgoMs: lastFlowExtensionPingAt ? Date.now() - lastFlowExtensionPingAt : null
+  });
 });
 app.options("/api/flow/image", (req, res) => {
   setFlowCors(req, res);

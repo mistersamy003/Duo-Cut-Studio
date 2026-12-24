@@ -35,6 +35,7 @@ export const FlowImages: React.FC = () => {
   const bridge = (window as any).duocut;
 
   const [extConnected, setExtConnected] = useState(false);
+  const [localExtAlive, setLocalExtAlive] = useState(false);
   const [model, setModel] = useState<FlowModel>("Nano Banana Pro");
   const [autoPickFirst, setAutoPickFirst] = useState(false);
   const [autoDownload, setAutoDownload] = useState(false);
@@ -156,6 +157,18 @@ export const FlowImages: React.FC = () => {
     }, 2000);
     cleanups.push(() => window.clearInterval(pollId));
 
+    const statusId = window.setInterval(async () => {
+      try {
+        const res = await fetch("/api/flow/status");
+        if (!res.ok) return;
+        const data = (await res.json()) as { extensionAlive?: boolean };
+        setLocalExtAlive(Boolean(data.extensionAlive));
+      } catch {
+        // ignore offline/static mode
+      }
+    }, 3000);
+    cleanups.push(() => window.clearInterval(statusId));
+
     return () => {
       cleanups.forEach((fn) => fn());
     };
@@ -216,13 +229,21 @@ export const FlowImages: React.FC = () => {
 
     // Push queue to local server so the Brave extension grabs it automatically even when running from the Windows Electron app!
     let pushedToLocalServer = false;
+    let flowTabAlreadyOpen = localExtAlive;
     try {
       const res = await fetch("/api/flow/queue", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      pushedToLocalServer = res.ok;
+      if (res.ok) {
+        pushedToLocalServer = true;
+        const d = (await res.json().catch(() => ({}))) as { extensionAlive?: boolean };
+        if (typeof d.extensionAlive === "boolean") {
+          flowTabAlreadyOpen = d.extensionAlive;
+          setLocalExtAlive(d.extensionAlive);
+        }
+      }
     } catch {
       pushedToLocalServer = false;
     }
@@ -232,14 +253,18 @@ export const FlowImages: React.FC = () => {
         { source: "DUOCUT_STUDIO", type: "DUOCUT_FLOW_QUEUE", payload },
         "*"
       );
-      setQueueStatus(`${queueItems.length} scène(s) envoyées vers Brave (${model} · ${project.aspectRatio})`);
+      setQueueStatus(`${queueItems.length} scène(s) envoyées vers l'onglet Flow (${model} · ${project.aspectRatio})`);
       showToast(`File de ${queueItems.length} scène(s) envoyée vers Google Flow !`);
+    } else if (pushedToLocalServer && flowTabAlreadyOpen) {
+      // Reuse already-open Google Flow tab in Brave — do NOT open a duplicate tab!
+      setQueueStatus(`${queueItems.length} scène(s) envoyées à l'onglet Google Flow déjà ouvert ✓`);
+      showToast(`Envoyé à votre onglet Google Flow déjà ouvert (${queueItems.length} scène(s)) !`);
     } else {
       if (bridge?.openFlow) bridge.openFlow();
-      else window.open(FLOW_URL, "_blank", "noopener,noreferrer");
+      else window.open(FLOW_URL, "duocut_google_flow");
       if (pushedToLocalServer) {
-        setQueueStatus(`File prête sur localhost (${queueItems.length} scènes). Dans Brave, cliquez « Sync Duo Cut » dans le panneau flottant en bas à droite.`);
-        showToast("Google Flow ouvert — l'extension Brave récupère la file automatiquement !");
+        setQueueStatus(`File prête (${queueItems.length} scènes). Dès que Flow s'ouvre dans Brave, l'IA prend le contrôle.`);
+        showToast("Google Flow ouvert — l'extension Brave démarre automatiquement !");
       } else {
         setShowGuide(true);
         showToast("Prompt copié ! Installez ou rechargez l'extension Brave.");
@@ -266,18 +291,18 @@ export const FlowImages: React.FC = () => {
       {/* Connection status */}
       <div
         className={`rounded-lg px-2.5 py-2 border flex items-center justify-between gap-2 ${
-          extConnected
+          extConnected || localExtAlive
             ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-200"
             : "bg-[#181822] border-[#2C2C38] text-[#C4C4CE]"
         }`}
       >
         <span className="flex items-center gap-1.5 text-[11px] font-medium truncate">
-          {extConnected ? (
+          {extConnected || localExtAlive ? (
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           ) : (
             <ImagePlus className="w-3.5 h-3.5 text-[#A78BFA] shrink-0" />
           )}
-          {extConnected ? "Extension Brave connectée" : "Extension Brave non détectée"}
+          {extConnected || localExtAlive ? "Onglet Flow connecté" : "Extension Brave non détectée"}
         </span>
         <button
           type="button"
@@ -492,7 +517,7 @@ export const FlowImages: React.FC = () => {
           type="button"
           onClick={() => {
             if (bridge?.openFlow) bridge.openFlow();
-            else window.open(FLOW_URL, "_blank", "noopener,noreferrer");
+            else window.open(FLOW_URL, "duocut_google_flow");
           }}
           className="w-full py-1.5 px-2.5 rounded-lg bg-transparent hover:bg-white/5 text-[11px] text-[#A1A1AA] hover:text-white flex items-center justify-center gap-1"
         >
