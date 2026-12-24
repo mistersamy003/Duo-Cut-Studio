@@ -110,7 +110,7 @@ function concatAudioBuffers(ctx: AudioContext, buffers: AudioBuffer[]): { buffer
   return { buffer: out, blockBoundaries };
 }
 
-function computeWaveformPeaks(buffer: AudioBuffer, barsCount = 420): number[] {
+export function computeWaveformPeaks(buffer: AudioBuffer, barsCount = 420): number[] {
   const data = buffer.getChannelData(0);
   const blockSize = Math.max(1, Math.floor(data.length / barsCount));
   const peaks: number[] = [];

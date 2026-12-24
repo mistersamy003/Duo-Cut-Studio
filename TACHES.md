@@ -17,8 +17,11 @@ Chaque vidéo est liée à la Parole de Dieu (Louis Segond 1910, aucun verset in
 
 - [x] v1.9.0 : voix Gemini TTS, onglet Paramètres, indicateur d’écoute, SEO et tags automatiques, design (skill apple-design), bouton MAJ
 
+- [x] v1.10.0 : voix off Gemini de toutes les scènes (bouton et assistant), durées calées, pauses, bruitages de chapitre
+
 ## À faire
-- [ ] Voix hors ligne open source (Piper) ; narration de toutes les scènes en un clic, par l’assistant aussi
+- [ ] Baisser la musique sous la voix ; faire écouter le rendu final à Gemini
+- [ ] Voix hors ligne open source (Piper)
 - [ ] Ressorts et gestes avec vélocité (design)
 - [ ] **YouTube** : ajouter `localhost` aux domaines autorisés Firebase. Si Google refuse ensuite la fenêtre Electron : OAuth « application de bureau » (PKCE) dans le navigateur
 - [ ] Contrôle audio : générer la voix off, mesurer durées et silences, ajuster les scènes, faire écouter à Gemini

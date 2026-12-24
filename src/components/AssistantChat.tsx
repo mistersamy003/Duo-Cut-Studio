@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Mic, Send, Square, Wand2 } from "lucide-react";
 import { useEditor } from "../store/useEditorStore";
 import { Control, Plan, runPlan, tasksFor } from "./agent";
+import { useNarration } from "./useNarration";
 import { reviewScenes } from "./review";
 import { Check, Loader2 } from "lucide-react";
 
@@ -43,6 +44,7 @@ export const AssistantChat: React.FC = () => {
   const { setExportedVideoBlob, project, dispatch } = useEditor();
   const scenes = useRef(project.scenes);
   scenes.current = project.scenes;
+  const narrate = useNarration();
   const [tasks, setTasks] = useState<string[]>([]);
   const [current, setCurrent] = useState(0);
   const [choices, setChoices] = useState<{ list: string[]; multi: boolean }>({ list: [], multi: false });
@@ -75,7 +77,7 @@ export const AssistantChat: React.FC = () => {
         for (const { n, note, ...patch } of fixes)
           if (list[n]) dispatch({ type: "UPDATE_SCENE", id: list[n].id, patch });
         const notes = fixes.filter((f) => f.note).map((f) => `Scène ${f.n + 1} : ${f.note}`);
-        say([`${seen} image(s) regardée(s), ${fixes.length} scène(s) réglée(s). Le son n'est pas contrôlé.`, ...notes].join("\n"));
+        say([`${seen} image(s) regardée(s), ${fixes.length} scène(s) réglée(s). La voix off vient ensuite.`, ...notes].join("\n"));
       } catch (err) {
         say((err as Error).message);
       }
@@ -85,7 +87,7 @@ export const AssistantChat: React.FC = () => {
     (window as any).duocut.keepAwake(true);
     (window as any).duocutBusy = true;
     try {
-      await runPlan(plan, control.current, (x, y) => setCursor({ x, y }), (t) => { setStep(t); say(t); }, () => setExportedVideoBlob(null), () => setCurrent((c) => c + 1), review);
+      await runPlan(plan, control.current, (x, y) => setCursor({ x, y }), (t) => { setStep(t); say(t); }, () => setExportedVideoBlob(null), () => setCurrent((c) => c + 1), review, (gate) => narrate(setStep, gate));
       say("Terminé.");
     } catch (err) {
       say((err as Error).message);

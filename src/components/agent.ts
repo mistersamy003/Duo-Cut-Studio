@@ -7,7 +7,7 @@ export type Control = { paused: boolean; stopped: boolean };
 // Liste des tâches affichée dans le chat (même ordre que runPlan)
 export const tasksFor = (plan: Plan) =>
   plan.topics.slice(0, 5).flatMap((topic, i) =>
-    [`Script : ${topic}`, "Ajout des scènes", "Contrôle visuel et réglages",
+    [`Script : ${topic}`, "Ajout des scènes", "Contrôle visuel et réglages", "Voix off, pauses et bruitages",
       ...(plan.export || plan.publish !== "none" ? ["Export"] : []),
       ...(plan.publish !== "none" ? ["Envoi sur YouTube"] : [])].map((t) => `${i + 1}. ${t}`));
 
@@ -20,7 +20,8 @@ export async function runPlan(
   log: (text: string) => void,
   reset: () => void,
   next: () => void,
-  review: () => Promise<void>
+  review: () => Promise<void>,
+  narrate: (gate: () => Promise<void>) => Promise<void>
 ) {
   const gate = async () => {
     while (control.paused && !control.stopped) await sleep(200);
@@ -69,6 +70,9 @@ export async function runPlan(
   next();
   await gate();
   await review();
+  next();
+  await sleep(500);
+  await narrate(gate);
   next();
   if (!plan.export && plan.publish === "none") continue;
   await click("open-export", "J'ouvre l'export");

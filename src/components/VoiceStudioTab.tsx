@@ -1,3 +1,4 @@
+import { useNarration } from "./useNarration";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -59,6 +60,8 @@ export const VoiceStudioTab: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [generatedAudioUrl, setGeneratedAudioUrl] = useState<string | null>(null);
   const [generatedSourceLabel, setGeneratedSourceLabel] = useState<string | null>(null);
+  const narrate = useNarration();
+  const [narration, setNarration] = useState("");
   const [geminiVoice, setGeminiVoice] = useState("Charon");
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -125,6 +128,17 @@ export const VoiceStudioTab: React.FC = () => {
 
   const safeProjectSlug =
     project.projectName.toLowerCase().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "video";
+
+  const narrateAll = async () => {
+    setErrorMsg(null);
+    try {
+      await narrate(setNarration);
+      showToast("Voix off de toutes les scènes prête");
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+    setNarration("");
+  };
 
   const callServerTts = async (targetProvider: "gemini" | "elevenlabs" | "minimax", text: string) => {
     const voiceId =
@@ -414,6 +428,12 @@ export const VoiceStudioTab: React.FC = () => {
 
       {/* Fallback toggle */}
       {provider === "gemini" && (
+          <button type="button" disabled={Boolean(narration)} onClick={narrateAll}
+            className="w-full rounded-lg bg-gradient-to-r from-[#7C5CFF] to-[#3B82F6] py-2 text-xs font-semibold text-white disabled:opacity-60">
+            {narration || "Voix off de toutes les scènes"}
+          </button>
+        )}
+        {provider === "gemini" && (
           <select aria-label="Voix Gemini" value={geminiVoice} onChange={(e) => setGeminiVoice(e.target.value)}
             className="w-full rounded-lg bg-[#131317] border border-[#27272A] p-2 text-xs text-white">
             {[["Charon", "posée, informative"], ["Kore", "ferme"], ["Aoede", "légère"], ["Sulafat", "chaleureuse"], ["Puck", "enjouée"], ["Gacrux", "mûre"]].map(([v, d]) => (
