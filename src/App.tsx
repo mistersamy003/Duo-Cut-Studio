@@ -14,6 +14,7 @@ import { AutoVideoModal } from "./components/AutoVideoModal";
 import { ExportModal } from "./components/ExportModal";
 import { ThumbnailModal } from "./components/ThumbnailModal";
 import { YouTubePublishModal } from "./components/YouTubePublishModal";
+import { AssistantChat } from "./components/AssistantChat";
 import { ApiKeys } from "./components/ApiKeys";
 import { OfflineIndicator } from "./components/OfflineIndicator";
 
@@ -86,6 +87,7 @@ const StudioShell: React.FC = () => {
       {/* Indicateur hors ligne PWA */}
       <OfflineIndicator />
       <ApiKeys />
+      <AssistantChat />
 
       {/* Feedback discret */}
       {toast && (
