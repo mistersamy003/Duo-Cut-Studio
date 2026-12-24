@@ -13,11 +13,11 @@ import type {
 } from "../types/editor";
 
 export const STUDIO_IMAGES = {
-  hero: "/src/assets/images/atlantis_citadel_hero_1798052603681.jpg",
-  ruins: "/src/assets/images/atlantis_underwater_ruins_1798052604402.jpg",
-  scroll: "/src/assets/images/atlantis_plato_scroll_1798052606869.jpg",
-  storm: "/src/assets/images/atlantis_volcanic_storm_1798052603457.jpg",
-  sonar: "/src/assets/images/atlantis_sonar_expedition_1798052606178.jpg",
+  hero: `${import.meta.env.BASE_URL}src/assets/images/atlantis_citadel_hero_1798052603681.jpg`,
+  ruins: `${import.meta.env.BASE_URL}src/assets/images/atlantis_underwater_ruins_1798052604402.jpg`,
+  scroll: `${import.meta.env.BASE_URL}src/assets/images/atlantis_plato_scroll_1798052606869.jpg`,
+  storm: `${import.meta.env.BASE_URL}src/assets/images/atlantis_volcanic_storm_1798052603457.jpg`,
+  sonar: `${import.meta.env.BASE_URL}src/assets/images/atlantis_sonar_expedition_1798052606178.jpg`,
 };
 
 export const SUBTITLE_PRESETS: SubtitlePresetConfig[] = [

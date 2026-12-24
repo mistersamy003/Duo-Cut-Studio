@@ -79,7 +79,7 @@ export interface ThumbnailState {
 
 const W = 1280;
 const H = 720;
-const REAL_DOSSIER_URL = "/src/assets/images/real_manila_dossier_1798076916491.jpg";
+const REAL_DOSSIER_URL = `${import.meta.env.BASE_URL}src/assets/images/real_manila_dossier_1798076916491.jpg`;
 
 const thumbImageCache = new Map<string, HTMLImageElement | "loading" | "error">();
 

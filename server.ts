@@ -554,7 +554,8 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, "dist");
+    // Une fois empaqueté, ce fichier est dans dist-server/ et le site dans dist/
+    const distDir = path.resolve(__dirname, "..", "dist");
     app.use(express.static(distDir));
     app.get("*", (_req, res) => {
       const indexFile = path.join(distDir, "index.html");
@@ -566,7 +567,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  app.listen(PORT, process.env.HOST || "0.0.0.0", () => {
     console.log(`Duo Cut Studio prêt sur http://localhost:${PORT}`);
   });
 }

@@ -6,7 +6,10 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  // '/' pour l'application Windows ; '/Duo-Cut-Studio/' pour GitHub Pages (tablette)
+  const base = process.env.BASE_PATH || '/';
   return {
+    base,
     plugins: [
       react(),
       tailwindcss(),
@@ -14,7 +17,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
-          id: '/',
+          id: base,
           name: 'Duo Cut Studio',
           short_name: 'DuoCut',
           description:
@@ -24,24 +27,24 @@ export default defineConfig(() => {
           display: 'standalone',
           orientation: 'any',
           lang: 'fr',
-          start_url: '/',
-          scope: '/',
+          start_url: base,
+          scope: base,
           categories: ['video', 'multimedia', 'productivity'],
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: 'pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: 'pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: 'pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

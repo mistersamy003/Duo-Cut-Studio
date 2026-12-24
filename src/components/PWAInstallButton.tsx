@@ -48,7 +48,7 @@ export const PWAInstallButton: React.FC = () => {
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <img
-                    src="/apple-touch-icon.png"
+                    src={`${import.meta.env.BASE_URL}apple-touch-icon.png`}
                     alt="Duo Cut Studio"
                     className="w-10 h-10 rounded-xl border border-[#32323E]"
                   />
