@@ -391,6 +391,7 @@ function drawAnimatedSubtitle(
 
   const lineHeight = clampedFontSize * 1.26;
   const totalHeight = lines.length * lineHeight;
+  const centerX = ((sub.xPercent ?? 50) / 100) * width;
   const centerY = (sub.yPercent / 100) * height;
   const startY = centerY - totalHeight / 2 + lineHeight / 2;
 
@@ -403,7 +404,7 @@ function drawAnimatedSubtitle(
     });
     const padX = Math.round(clampedFontSize * 0.55);
     const padY = Math.round(clampedFontSize * 0.3);
-    const boxX = width / 2 - maxLineW / 2 - padX;
+    const boxX = centerX - maxLineW / 2 - padX;
     const boxY = centerY - totalHeight / 2 - padY;
     const boxW = maxLineW + padX * 2;
     const boxH = totalHeight + padY * 2;
@@ -417,7 +418,7 @@ function drawAnimatedSubtitle(
 
   lines.forEach((line, lineIdx) => {
     const lw = line.reduce((sum, item, idx) => sum + item.w + (idx > 0 ? spaceW : 0), 0);
-    let cursorX = width / 2 - lw / 2;
+    let cursorX = centerX - lw / 2;
     const y = startY + lineIdx * lineHeight;
 
     line.forEach((item) => {

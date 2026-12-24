@@ -73,6 +73,7 @@ export interface SubtitleClip {
   duration: number;
   presetId: SubtitlePresetId;
   fontSize: number;
+  xPercent?: number;
   yPercent: number;
   accentColor: string;
   textColor: string;
@@ -130,7 +131,7 @@ export interface MusicSettings {
   customAudioName?: string;
 }
 
-export type CtaAnimationStyle = "slide-up" | "pop-bounce" | "glass-pill" | "minimal-bar";
+export type CtaAnimationStyle = "clean-white" | "slide-up" | "pop-bounce" | "glass-pill" | "minimal-bar";
 
 export type CtaPosition = "bottom-center" | "bottom-left" | "bottom-right" | "top-right";
 
@@ -153,10 +154,13 @@ export interface CtaOverlaySettings {
   commentPrompt: string;
   animationStyle: CtaAnimationStyle;
   position: CtaPosition;
+  customX?: number;
+  customY?: number;
   scale: number;
   autoPlace: boolean;
   showLike: boolean;
   showBell: boolean;
+  soundEnabled?: boolean;
   clips: CtaClip[];
 }
 

@@ -366,6 +366,104 @@ class StudioAudioEngine {
     }
   }
 
+  /** Realistic crisp mouse-button click for the animated Subscribe cursor */
+  public playCursorClick(volume = 0.72): void {
+    if (this.muted || this.sfxMuted) return;
+    const ctx = this.ensureContext();
+    if (!this.sfxGain) return;
+
+    const now = ctx.currentTime;
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(Math.max(0, Math.min(1, volume)), now);
+    out.connect(this.sfxGain);
+
+    // Phase 1: crisp mouse-down micro transient
+    const noise1 = ctx.createBufferSource();
+    noise1.buffer = this.createNoiseBuffer(ctx, 0.03);
+    const bp1 = ctx.createBiquadFilter();
+    bp1.type = "bandpass";
+    bp1.frequency.setValueAtTime(2800, now);
+    bp1.Q.value = 1.6;
+    const g1 = ctx.createGain();
+    g1.gain.setValueAtTime(0.001, now);
+    g1.gain.linearRampToValueAtTime(0.95, now + 0.002);
+    g1.gain.exponentialRampToValueAtTime(0.001, now + 0.025);
+    noise1.connect(bp1);
+    bp1.connect(g1);
+    g1.connect(out);
+    noise1.start(now);
+    noise1.stop(now + 0.03);
+
+    // Tactile low body pop
+    const osc = ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(140, now + 0.028);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.55, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+    osc.connect(og);
+    og.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.04);
+
+    // Phase 2: subtle mouse-up release ~58ms later
+    const t2 = now + 0.058;
+    const noise2 = ctx.createBufferSource();
+    noise2.buffer = this.createNoiseBuffer(ctx, 0.022);
+    const bp2 = ctx.createBiquadFilter();
+    bp2.type = "highpass";
+    bp2.frequency.setValueAtTime(2100, t2);
+    const g2 = ctx.createGain();
+    g2.gain.setValueAtTime(0.45, t2);
+    g2.gain.exponentialRampToValueAtTime(0.001, t2 + 0.02);
+    noise2.connect(bp2);
+    bp2.connect(g2);
+    g2.connect(out);
+    noise2.start(t2);
+    noise2.stop(t2 + 0.024);
+  }
+
+  /** Bright harmonic notification bell chime played when Subscribe bell activates */
+  public playBellChime(volume = 0.65): void {
+    if (this.muted || this.sfxMuted) return;
+    const ctx = this.ensureContext();
+    if (!this.sfxGain) return;
+
+    const now = ctx.currentTime;
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(Math.max(0, Math.min(1, volume)), now);
+    out.connect(this.sfxGain);
+
+    // Metallic bell strike helper (E6 base with realistic inharmonic partials)
+    const strike = (startAt: number, baseFreq: number, peak: number, decaySec: number) => {
+      const partials: Array<{ ratio: number; amp: number; dur: number }> = [
+        { ratio: 1.0, amp: 0.62, dur: decaySec },
+        { ratio: 2.0, amp: 0.28, dur: decaySec * 0.72 },
+        { ratio: 2.76, amp: 0.2, dur: decaySec * 0.55 },
+        { ratio: 4.07, amp: 0.12, dur: decaySec * 0.36 },
+        { ratio: 5.4, amp: 0.06, dur: decaySec * 0.22 },
+      ];
+      partials.forEach(({ ratio, amp, dur }) => {
+        const osc = ctx.createOscillator();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(baseFreq * ratio, startAt);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, startAt);
+        env.gain.linearRampToValueAtTime(peak * amp, startAt + 0.004);
+        env.gain.exponentialRampToValueAtTime(0.0001, startAt + dur);
+        osc.connect(env);
+        env.connect(out);
+        osc.start(startAt);
+        osc.stop(startAt + dur + 0.04);
+      });
+    };
+
+    // Classic bright double-ding notification chime
+    strike(now, 1318.5, 0.72, 1.05); // E6
+    strike(now + 0.11, 1760.0, 0.85, 1.25); // A6
+  }
+
   public startMusic(trackId: BgMusicId, volume: number, customAudioUrl?: string): void {
     this.stopMusic();
     if (trackId === "none" && !customAudioUrl) return;

@@ -1,6 +1,7 @@
 import type { ProjectState } from "../types/editor";
 import { audioEngine } from "./audioEngine";
 import { getLogicalDimensions, renderEditorFrame } from "./canvasRenderer";
+import { CTA_BELL_PROGRESS, CTA_CLICK_PROGRESS } from "./ctaRenderer";
 
 export interface ExportOptions {
   project: ProjectState;
@@ -169,6 +170,29 @@ export async function exportProjectVideo(options: ExportOptions): Promise<Export
           audioEngine.playSfx(clip.sfxType, clip.volume);
         }
       });
+
+      // Fire synchronized Subscribe cursor click & notification bell chime during export
+      if (project.ctaSettings?.enabled && project.ctaSettings.soundEnabled !== false && !project.sfxMuted) {
+        (project.ctaSettings.clips || []).forEach((clip) => {
+          const clickT = clip.startTime + clip.duration * CTA_CLICK_PROGRESS;
+          const bellT = clip.startTime + clip.duration * CTA_BELL_PROGRESS;
+          const clickKey = `cta-click-${clip.id}`;
+          const bellKey = `cta-bell-${clip.id}`;
+          if (!triggeredSfx.has(clickKey) && timelineT >= clickT && timelineT < clickT + 0.35) {
+            triggeredSfx.add(clickKey);
+            audioEngine.playCursorClick(0.75);
+          }
+          if (
+            project.ctaSettings?.showBell !== false &&
+            !triggeredSfx.has(bellKey) &&
+            timelineT >= bellT &&
+            timelineT < bellT + 0.35
+          ) {
+            triggeredSfx.add(bellKey);
+            audioEngine.playBellChime(0.68);
+          }
+        });
+      }
 
       renderEditorFrame({
         ctx,

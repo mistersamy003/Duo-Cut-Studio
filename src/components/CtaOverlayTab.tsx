@@ -2,18 +2,26 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   BellRing,
   Plus,
-  RotateCcw,
   Sparkles,
   Trash2,
   Upload,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { useEditor } from "../store/useEditorStore";
 import type { CtaAnimationStyle, CtaOverlaySettings, CtaPosition } from "../types/editor";
-import { DEFAULT_CTA_SETTINGS, drawCtaOverlay } from "../engine/ctaRenderer";
+import {
+  CTA_BELL_PROGRESS,
+  CTA_CLICK_PROGRESS,
+  DEFAULT_CTA_SETTINGS,
+  drawCtaOverlay,
+} from "../engine/ctaRenderer";
 import { formatRulerTime } from "../engine/canvasRenderer";
+import { audioEngine } from "../engine/audioEngine";
 
 const COLOR_SWATCHES = [
-  { hex: "#DC2626", name: "Rouge YouTube" },
+  { hex: "#FF4F4F", name: "Corail YouTube" },
+  { hex: "#DC2626", name: "Rouge vif" },
   { hex: "#7C5CFF", name: "Violet Studio" },
   { hex: "#2563EB", name: "Bleu Royal" },
   { hex: "#D97706", name: "Or Lumineux" },
@@ -22,9 +30,10 @@ const COLOR_SWATCHES = [
 ];
 
 const ANIM_OPTIONS: Array<{ id: CtaAnimationStyle; label: string; desc: string }> = [
-  { id: "slide-up", label: "Glissé bas", desc: "Entrée fluide par le bas" },
+  { id: "clean-white", label: "Pilule blanche", desc: "Design épuré YouTube + cloche" },
+  { id: "slide-up", label: "Glissé sombre", desc: "Entrée fluide fond sombre" },
   { id: "pop-bounce", label: "Pop rebond", desc: "Apparition ressort dynamique" },
-  { id: "glass-pill", label: "Pilule verre", desc: "Capsule arrondie translucide" },
+  { id: "glass-pill", label: "Verre fumé", desc: "Capsule arrondie translucide" },
   { id: "minimal-bar", label: "Barre épurée", desc: "Ligne accentuée moderne" },
 ];
 
@@ -42,12 +51,15 @@ export const CtaOverlayTab: React.FC = () => {
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const [replaySeed, setReplaySeed] = useState(0);
+  const soundOnReplayRef = useRef(false);
 
   const update = (patch: Partial<CtaOverlaySettings>) => {
     dispatch({ type: "UPDATE_CTA_SETTINGS", patch });
   };
 
-  // Continuous looping motion-graphics preview inside the panel
+  const soundEnabled = settings.soundEnabled !== false;
+
+  // Continuous looping motion-graphics preview inside the panel (with optional sound on button click)
   useEffect(() => {
     const canvas = previewRef.current;
     if (!canvas) return;
@@ -59,28 +71,74 @@ export const CtaOverlayTab: React.FC = () => {
     const cycleMs = 4600;
     const W = canvas.width;
     const H = canvas.height;
+    let lastCycle = 0;
+    let clickedInCycle = false;
+    let bellInCycle = false;
+    let allowAudio = soundOnReplayRef.current;
+
+    const drawCheckerBackdrop = () => {
+      const sq = 14;
+      for (let y = 0; y < H; y += sq) {
+        for (let x = 0; x < W; x += sq) {
+          ctx.fillStyle = ((x / sq + y / sq) % 2 === 0) ? "#1F2430" : "#252B39";
+          ctx.fillRect(x, y, sq, sq);
+        }
+      }
+      // Inner slate preview stage matching the reference layout
+      ctx.fillStyle = "rgba(42, 49, 63, 0.92)";
+      ctx.fillRect(18, 12, W - 36, H - 24);
+    };
 
     const loop = (now: number) => {
-      const p = ((now - start) % cycleMs) / cycleMs;
-      // Subtle studio backdrop to clearly showcase transparency/shadows
-      const bg = ctx.createLinearGradient(0, 0, W, H);
-      bg.addColorStop(0, "#1E2235");
-      bg.addColorStop(0.55, "#151722");
-      bg.addColorStop(1, "#0B0C10");
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, W, H);
+      const elapsed = now - start;
+      const cycleIdx = Math.floor(elapsed / cycleMs);
+      const p = (elapsed % cycleMs) / cycleMs;
 
-      drawCtaOverlay(ctx, { ...settings, scale: Math.min(1.0, settings.scale * 0.84) }, 0, W, H, {
-        previewProgress: p,
-        centerInCanvas: true,
-      });
+      if (cycleIdx !== lastCycle) {
+        lastCycle = cycleIdx;
+        clickedInCycle = false;
+        bellInCycle = false;
+        // Only play sound automatically on the user-triggered replay cycle
+        allowAudio = false;
+      }
+
+      if (allowAudio && soundEnabled) {
+        if (!clickedInCycle && p >= CTA_CLICK_PROGRESS) {
+          clickedInCycle = true;
+          audioEngine.playCursorClick(0.75);
+        }
+        if (settings.showBell && !bellInCycle && p >= CTA_BELL_PROGRESS) {
+          bellInCycle = true;
+          audioEngine.playBellChime(0.68);
+        }
+      }
+
+      drawCheckerBackdrop();
+
+      drawCtaOverlay(
+        ctx,
+        { ...settings, scale: Math.min(1.0, settings.scale * 0.88) },
+        0,
+        W,
+        H,
+        {
+          previewProgress: p,
+          centerInCanvas: true,
+        }
+      );
 
       raf = requestAnimationFrame(loop);
     };
 
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [settings, replaySeed]);
+  }, [settings, replaySeed, soundEnabled]);
+
+  const handleTestWithSound = () => {
+    audioEngine.ensureContext();
+    soundOnReplayRef.current = true;
+    setReplaySeed((s) => s + 1);
+  };
 
   const handleAvatarUpload = (file: File | undefined) => {
     if (!file) return;
@@ -88,8 +146,7 @@ export const CtaOverlayTab: React.FC = () => {
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        // Compress avatar to a crisp 160x160 data URL so it saves cleanly in localStorage and exports without CORS issues
-        const size = 160;
+        const size = 200;
         const off = document.createElement("canvas");
         off.width = size;
         off.height = size;
@@ -107,8 +164,10 @@ export const CtaOverlayTab: React.FC = () => {
           sh = img.naturalWidth;
           sy = (img.naturalHeight - sh) / 2;
         }
+        cctx.fillStyle = "#FFFFFF";
+        cctx.fillRect(0, 0, size, size);
         cctx.drawImage(img, sx, sy, sw, sh, 0, 0, size, size);
-        const dataUrl = off.toDataURL("image/jpeg", 0.86);
+        const dataUrl = off.toDataURL("image/jpeg", 0.9);
         update({ avatarUrl: dataUrl });
         showToast("Photo de profil de la chaîne mise à jour");
       };
@@ -123,39 +182,81 @@ export const CtaOverlayTab: React.FC = () => {
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[#E4E4E7] flex items-center gap-1.5">
-            <BellRing className="w-3.5 h-3.5 text-[#F43F5E]" />
+            <BellRing className="w-3.5 h-3.5 text-[#FF4F4F]" />
             Aperçu motion en direct
           </span>
           <button
             type="button"
-            onClick={() => setReplaySeed((s) => s + 1)}
-            className="text-[10px] text-[#A78BFA] hover:text-white flex items-center gap-1 whitespace-nowrap"
+            onClick={handleTestWithSound}
+            className="text-[10px] font-medium text-[#A78BFA] hover:text-white flex items-center gap-1 whitespace-nowrap"
+            title="Rejouer avec le son du clic et de la cloche"
           >
-            <RotateCcw className="w-2.5 h-2.5" /> Rejouer
+            <Volume2 className="w-3 h-3" /> Tester avec le son
           </button>
         </div>
-        <div className="rounded-lg overflow-hidden border border-[#2C2C36] bg-[#0B0C10]">
-          <canvas ref={previewRef} width={560} height={164} className="w-full h-auto block" />
+        <div className="rounded-lg overflow-hidden border border-[#2C2C36] bg-[#1F2430]">
+          <canvas ref={previewRef} width={560} height={176} className="w-full h-auto block" />
+        </div>
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.ensureContext();
+              audioEngine.playCursorClick(0.8);
+            }}
+            className="flex-1 py-1 px-2 rounded bg-[#18181F] hover:bg-[#23232D] border border-[#2A2A35] text-[10px] text-[#D4D4D8] whitespace-nowrap"
+          >
+            Écouter le clic
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.ensureContext();
+              audioEngine.playBellChime(0.75);
+            }}
+            className="flex-1 py-1 px-2 rounded bg-[#18181F] hover:bg-[#23232D] border border-[#2A2A35] text-[10px] text-[#D4D4D8] whitespace-nowrap"
+          >
+            Écouter la cloche
+          </button>
         </div>
       </div>
 
-      {/* Global enable toggle */}
-      <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#131317] border border-[#27272A] cursor-pointer text-xs">
-        <span className="font-semibold text-white">Afficher dans le montage &amp; l&apos;export</span>
-        <input
-          type="checkbox"
-          checked={settings.enabled}
-          onChange={(e) => update({ enabled: e.target.checked })}
-          className="accent-[#7C5CFF] w-4 h-4"
-        />
-      </label>
+      {/* Global enable & sound toggles */}
+      <div className="space-y-1.5">
+        <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#131317] border border-[#27272A] cursor-pointer text-xs">
+          <span className="font-semibold text-white">Afficher dans le montage &amp; l&apos;export</span>
+          <input
+            type="checkbox"
+            checked={settings.enabled}
+            onChange={(e) => update({ enabled: e.target.checked })}
+            className="accent-[#7C5CFF] w-4 h-4"
+          />
+        </label>
+
+        <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#131317] border border-[#27272A] cursor-pointer text-[11px]">
+          <span className="text-[#E4E4E7] flex items-center gap-1.5">
+            {soundEnabled ? (
+              <Volume2 className="w-3.5 h-3.5 text-[#38BDF8]" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5 text-[#71717A]" />
+            )}
+            Son du clic &amp; de la cloche
+          </span>
+          <input
+            type="checkbox"
+            checked={soundEnabled}
+            onChange={(e) => update({ soundEnabled: e.target.checked })}
+            className="accent-[#7C5CFF] w-4 h-4"
+          />
+        </label>
+      </div>
 
       {/* Channel Identity */}
       <div className="space-y-2.5 pt-2 border-t border-[#27272A]">
         <h3 className="text-xs font-semibold text-[#E4E4E7]">Profil de la chaîne</h3>
 
         <div className="flex items-center gap-2.5">
-          <div className="w-11 h-11 rounded-full overflow-hidden border border-[#3F3F4C] bg-[#18181D] shrink-0 flex items-center justify-center">
+          <div className="w-11 h-11 rounded-full overflow-hidden border border-[#3F3F4C] bg-white shrink-0 flex items-center justify-center">
             {settings.avatarUrl ? (
               <img src={settings.avatarUrl} alt="Avatar" className="w-full h-full object-cover" />
             ) : (
@@ -201,32 +302,23 @@ export const CtaOverlayTab: React.FC = () => {
             type="text"
             value={settings.channelName}
             onChange={(e) => update({ channelName: e.target.value })}
-            placeholder="Ex : Lumière & Science"
+            placeholder="Ex : Mister S"
             className="w-full bg-[#111115] border border-[#2C2C35] rounded-md px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#7C5CFF]"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-[11px] text-[#A1A1AA] block">Sous-titre / incitation</label>
+          <label className="text-[11px] text-[#A1A1AA] block">Sous-titre / slogan</label>
           <input
             type="text"
             value={settings.channelHandle}
             onChange={(e) => update({ channelHandle: e.target.value })}
-            placeholder="Ex : Rejoignez la communauté"
+            placeholder="Ex : Business en ligne et IA"
             className="w-full bg-[#111115] border border-[#2C2C35] rounded-md px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#7C5CFF]"
           />
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5">
-          <div className="space-y-1">
-            <label className="text-[10px] text-[#A1A1AA] block">Liker</label>
-            <input
-              type="text"
-              value={settings.likeText}
-              onChange={(e) => update({ likeText: e.target.value })}
-              className="w-full bg-[#111115] border border-[#2C2C35] rounded px-2 py-1 text-[11px] text-white outline-none focus:border-[#7C5CFF]"
-            />
-          </div>
+        <div className="grid grid-cols-2 gap-1.5">
           <div className="space-y-1">
             <label className="text-[10px] text-[#A1A1AA] block">Bouton</label>
             <input
@@ -251,7 +343,7 @@ export const CtaOverlayTab: React.FC = () => {
       {/* Colors */}
       <div className="space-y-2 pt-2 border-t border-[#27272A]">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold text-[#E4E4E7]">Couleur principale</h3>
+          <h3 className="text-xs font-semibold text-[#E4E4E7]">Couleur du bouton</h3>
           <input
             type="color"
             value={settings.accentColor}
@@ -280,7 +372,7 @@ export const CtaOverlayTab: React.FC = () => {
 
       {/* Motion Style & Position */}
       <div className="space-y-2.5 pt-2 border-t border-[#27272A]">
-        <h3 className="text-xs font-semibold text-[#E4E4E7]">Animation motion</h3>
+        <h3 className="text-xs font-semibold text-[#E4E4E7]">Style &amp; animation motion</h3>
         <div className="grid grid-cols-2 gap-1.5">
           {ANIM_OPTIONS.map((opt) => (
             <button
@@ -288,9 +380,12 @@ export const CtaOverlayTab: React.FC = () => {
               type="button"
               onClick={() => {
                 update({ animationStyle: opt.id });
+                soundOnReplayRef.current = false;
                 setReplaySeed((s) => s + 1);
               }}
               className={`p-2 rounded-lg border text-left transition-colors ${
+                opt.id === "clean-white" ? "col-span-2" : ""
+              } ${
                 settings.animationStyle === opt.id
                   ? "bg-[#221F36] border-[#7C5CFF] text-white"
                   : "bg-[#131317] border-[#27272A] text-[#C4C4CE] hover:border-[#424250]"
@@ -309,7 +404,7 @@ export const CtaOverlayTab: React.FC = () => {
               <button
                 key={pos.id}
                 type="button"
-                onClick={() => update({ position: pos.id })}
+                onClick={() => update({ position: pos.id, customX: undefined, customY: undefined })}
                 className={`py-1.5 px-2 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${
                   settings.position === pos.id
                     ? "bg-[#221F36] border-[#7C5CFF] text-white"
@@ -345,7 +440,7 @@ export const CtaOverlayTab: React.FC = () => {
               onChange={(e) => update({ showLike: e.target.checked })}
               className="accent-[#7C5CFF]"
             />
-            Pouce Liker
+            Icône pouce
           </label>
           <label className="flex items-center gap-1.5 cursor-pointer">
             <input
@@ -354,7 +449,7 @@ export const CtaOverlayTab: React.FC = () => {
               onChange={(e) => update({ showBell: e.target.checked })}
               className="accent-[#7C5CFF]"
             />
-            Cloche
+            Cloche animée
           </label>
         </div>
       </div>
@@ -379,7 +474,7 @@ export const CtaOverlayTab: React.FC = () => {
             type="button"
             onClick={() => {
               dispatch({ type: "REGENERATE_CTA_CLIPS" });
-              showToast("Boutons Liker & S'abonner placés aux moments clés !");
+              showToast("Boutons S'abonner placés aux moments clés !");
             }}
             className="py-1.5 px-2 rounded-md bg-gradient-to-r from-[#7C5CFF] to-[#3B82F6] text-white text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap"
           >

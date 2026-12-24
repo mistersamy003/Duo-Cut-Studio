@@ -38,6 +38,8 @@ import { buildPollinationsUrl, pickFallbackStudioImage } from "../engine/demoGen
 import { clearMediaCacheEntry } from "../engine/canvasRenderer";
 import {
   computeStrategicCtaClips,
+  CTA_BELL_PROGRESS,
+  CTA_CLICK_PROGRESS,
   CTA_DURATION_SEC,
   DEFAULT_CTA_SETTINGS,
 } from "../engine/ctaRenderer";
@@ -914,6 +916,29 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           audioEngine.playSfx(clip.sfxType, clip.volume);
         }
       });
+
+      // Trigger synchronized Subscribe cursor click & notification bell chime
+      if (curProj.ctaSettings?.enabled && curProj.ctaSettings.soundEnabled !== false && !curProj.sfxMuted) {
+        (curProj.ctaSettings.clips || []).forEach((clip) => {
+          const clickT = clip.startTime + clip.duration * CTA_CLICK_PROGRESS;
+          const bellT = clip.startTime + clip.duration * CTA_BELL_PROGRESS;
+          const clickKey = `cta-click-${clip.id}`;
+          const bellKey = `cta-bell-${clip.id}`;
+          if (!triggeredSfxRef.current.has(clickKey) && nextT >= clickT && nextT < clickT + 0.25) {
+            triggeredSfxRef.current.add(clickKey);
+            audioEngine.playCursorClick(0.75);
+          }
+          if (
+            curProj.ctaSettings?.showBell !== false &&
+            !triggeredSfxRef.current.has(bellKey) &&
+            nextT >= bellT &&
+            nextT < bellT + 0.25
+          ) {
+            triggeredSfxRef.current.add(bellKey);
+            audioEngine.playBellChime(0.68);
+          }
+        });
+      }
 
       // Trigger free French voiceover (SpeechSynthesis) per scene only if no imported MP3 is active
       if (!mutedRef.current && curProj.voiceSettings.enabled && !curProj.voiceSettings.importedAudioUrl && !curProj.voiceSettings.muted) {
