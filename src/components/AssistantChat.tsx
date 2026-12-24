@@ -71,7 +71,7 @@ export const AssistantChat: React.FC = () => {
 
   // « pause », « reprends » et « stop » agissent tout de suite
   const command = (text: string) => {
-    if (!running) return;
+    if (!runningRef.current || !text.trim()) return;
     if (/\b(stop|arrête|annule)/i.test(text)) stop();
     else if (/\b(reprends|continue)/i.test(text)) pause(false);
     else pause(true);
@@ -84,22 +84,71 @@ export const AssistantChat: React.FC = () => {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const chunks: Blob[] = [];
       const rec = new MediaRecorder(stream);
+      // Détection de la parole et du silence
+      const ctx = new AudioContext();
+      const meter = ctx.createAnalyser();
+      ctx.createMediaStreamSource(stream).connect(meter);
+      const wave = new Float32Array(meter.fftSize);
+      let spoke = false;
+      let quiet = 0;
+      const timer = setInterval(() => {
+        meter.getFloatTimeDomainData(wave);
+        const loud = Math.sqrt(wave.reduce((sum, v) => sum + v * v, 0) / wave.length) > 0.02;
+        if (loud) spoke = true;
+        quiet = loud ? 0 : quiet + 100;
+        if (handsfree.current && spoke && quiet > 1500 && rec.state === "recording") rec.stop();
+      }, 100);
+      const wasHandsfree = handsfree.current;
       rec.ondataavailable = (e) => chunks.push(e.data);
       rec.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
+        clearInterval(timer);
+        ctx.close();
         setRecording(false);
-        ask(messages, await toWav(new Blob(chunks)));
+        if (wasHandsfree && !handsfree.current) return; // conversation coupée
+        if (wasHandsfree && !spoke) return listen.current(); // silence : rien à envoyer
+        ask(history.current, await toWav(new Blob(chunks)));
       };
       recorder.current = rec;
       rec.start();
       setRecording(true);
       setTimeout(() => rec.state === "recording" && rec.stop(), 20000);
     } catch {
+      handsfree.current = false;
+      setTalking(false);
       setError("Micro indisponible. Vérifiez l'autorisation dans Windows.");
     }
   };
 
-  useEffect(() => end.current?.scrollIntoView(), [messages, busy, open]);
+  useEffect(() => {
+    end.current?.scrollIntoView();
+  }, [messages, busy, open]);
+
+  const [talking, setTalking] = useState(false);
+  const handsfree = useRef(false);
+  const history = useRef(messages);
+  history.current = messages;
+  const runningRef = useRef(false);
+  runningRef.current = running;
+  const listen = useRef(() => {});
+
+  // Lit la réponse à voix haute, puis réécoute
+  const speak = (text: string) => {
+    if (!handsfree.current) return;
+    speechSynthesis.cancel();
+    const voice = new SpeechSynthesisUtterance(text);
+    voice.lang = "fr-FR";
+    voice.onend = () => handsfree.current && listen.current();
+    speechSynthesis.speak(voice);
+  };
+
+  const toggleTalk = () => {
+    handsfree.current = !handsfree.current;
+    setTalking(handsfree.current);
+    if (handsfree.current) return listen.current();
+    speechSynthesis.cancel();
+    if (recorder.current?.state === "recording") recorder.current.stop();
+  };
 
   if (!(window as any).duocut) return null; // application Windows uniquement
 
@@ -120,12 +169,17 @@ export const AssistantChat: React.FC = () => {
       const said: Message[] = audio ? [{ role: "user", text: data.heard }] : [];
       setMessages((m) => [...m, ...said, { role: "assistant", text: data.reply }]);
       setPlan(data.ready ? data : null);
+      speak(data.reply);
     } catch (err) {
       const e = err as Error;
+      handsfree.current = false;
+      setTalking(false);
       setError(e.name === "AbortError" ? "Réponse arrêtée." : e.message);
     }
     setBusy(false);
   };
+
+  listen.current = record;
 
   const send = () => {
     if (!draft.trim() || busy) return;
@@ -188,6 +242,9 @@ export const AssistantChat: React.FC = () => {
         onPointerUp={() => (grab.current = null)}>
         <b>Assistant montage</b>
         <span className="flex gap-3">
+          <button type="button" onClick={toggleTalk} className={talking ? "text-green-400" : ""}>
+            {talking ? "Couper la voix" : "Conversation"}
+          </button>
           <button type="button" disabled={busy} onClick={() => { setMessages([HELLO]); setError(""); }}>Nouveau</button>
           <button type="button" aria-label="Réduire" onClick={() => setOpen(false)}>—</button>
         </span>
