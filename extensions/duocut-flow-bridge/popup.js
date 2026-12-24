@@ -31,6 +31,27 @@ autoDl.addEventListener('change', () => {
   chrome.runtime.sendMessage({ type: 'UPDATE_PREFS', autoDownload: autoDl.checked }, (st) => st && render(st));
 });
 
+document.getElementById('btn-show-hud').addEventListener('click', () => {
+  statusText.textContent = 'Affichage du panneau sur l’onglet actif…';
+  chrome.runtime.sendMessage({ type: 'INJECT_ACTIVE_TAB' }, (res) => {
+    if (res?.ok) {
+      statusText.textContent = 'Panneau affiché en bas à droite de Flow ✓';
+      if (res.state) render(res.state);
+    } else {
+      statusText.textContent = 'Ouvrez d’abord un onglet Google Flow, puis réessayez.';
+    }
+  });
+});
+document.getElementById('btn-sync').addEventListener('click', () => {
+  statusText.textContent = 'Recherche de la file dans Duo Cut Studio…';
+  chrome.runtime.sendMessage({ type: 'SYNC_DESKTOP' }, (res) => {
+    if (res?.synced && res.state) {
+      render(res.state);
+    } else {
+      statusText.textContent = 'Aucune file trouvée — cliquez « Envoyer » dans Duo Cut.';
+    }
+  });
+});
 document.getElementById('btn-open-flow').addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'OPEN_FLOW' });
 });

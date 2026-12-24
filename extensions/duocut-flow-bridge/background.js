@@ -1,6 +1,13 @@
 const FLOW_URL = 'https://labs.google/fx/tools/flow';
 const LOCAL_PORTS = [3000, 3001, 3002, 3003, 3004, 3005];
-const FLOW_PATTERNS = ['https://labs.google/*', 'https://flow.google/*'];
+const FLOW_PATTERNS = [
+  'https://labs.google/*',
+  'https://*.labs.google/*',
+  'https://labs.google.com/*',
+  'https://flow.google/*',
+  'https://*.flow.google/*',
+  'https://flow.google.com/*',
+];
 
 const DEFAULT_STATE = {
   items: [],
@@ -49,7 +56,7 @@ function broadcastProgress(state) {
 }
 
 function isFlowUrl(url = '') {
-  return /^https:\/\/(labs\.google|flow\.google)\//i.test(url);
+  return /^https:\/\/([a-z0-9-]+\.)?(labs\.google|flow\.google)(\.com)?\//i.test(url);
 }
 
 async function ensureAutomatorInjected(tabId) {
@@ -58,8 +65,9 @@ async function ensureAutomatorInjected(tabId) {
       target: { tabId },
       files: ['flow-automator.js'],
     });
+    return true;
   } catch {
-    // Already injected or tab not ready
+    return false;
   }
 }
 
@@ -74,7 +82,8 @@ async function notifyFlowTabs(state, advance = false) {
 
 async function openOrFocusFlowTab() {
   const tabs = await chrome.tabs.query({ url: FLOW_PATTERNS });
-  const flowTab = tabs.find((t) => (t.url || '').includes('/flow')) || tabs[0];
+  const flowTab =
+    tabs.find((t) => /\/flow|flow\.google/i.test(t.url || '')) || tabs[0];
   if (flowTab?.id) {
     await chrome.tabs.update(flowTab.id, { active: true });
     if (flowTab.windowId) {
@@ -92,7 +101,7 @@ async function syncFromDesktopApp(force = false) {
   for (const port of LOCAL_PORTS) {
     try {
       const controller = new AbortController();
-      const t = setTimeout(() => controller.abort(), 450);
+      const t = setTimeout(() => controller.abort(), 500);
       const res = await fetch(`http://127.0.0.1:${port}/api/flow/queue`, {
         signal: controller.signal,
       });
@@ -149,17 +158,21 @@ async function postImageToDesktop(port, payload) {
   return false;
 }
 
-// Whenever a Google Flow tab finishes loading, pull any pending Electron queue & trigger automation!
+// Inject & sync on page load AND on SPA URL changes inside Google Flow
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (changeInfo.status !== 'complete' || !isFlowUrl(tab?.url || '')) return;
+  const url = changeInfo.url || tab?.url || '';
+  if (!isFlowUrl(url)) return;
+  if (changeInfo.status !== 'complete' && !changeInfo.url) return;
+
   await ensureAutomatorInjected(tabId);
   await syncFromDesktopApp(false);
   const state = await getState();
-  if (state.running && state.items.length > 0) {
-    setTimeout(() => {
+  setTimeout(() => {
+    chrome.tabs.sendMessage(tabId, { type: 'SHOW_HUD' }).catch(() => {});
+    if (state.running && state.items.length > 0) {
       chrome.tabs.sendMessage(tabId, { type: 'STATE_UPDATED', state, advance: true }).catch(() => {});
-    }, 1000);
-  }
+    }
+  }, 800);
 });
 
 async function fetchImageAsDataUrl(url) {
@@ -215,7 +228,6 @@ async function handleImageCaptured({ sceneId, index, dataUrl, fromDownload = fal
 
   const payload = { sceneId: item.sceneId, index: item.index, dataUrl };
 
-  // Deliver image back to Web tab (Brave)
   if (state.sourceTabId) {
     chrome.tabs.sendMessage(state.sourceTabId, {
       type: 'IMAGE_CAPTURED',
@@ -223,7 +235,6 @@ async function handleImageCaptured({ sceneId, index, dataUrl, fromDownload = fal
     }).catch(() => {});
   }
 
-  // Deliver image back to Windows Electron app (localhost server)
   await postImageToDesktop(state.desktopPort, payload);
 
   if (state.autoDownload && !fromDownload) {
@@ -260,6 +271,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === 'SYNC_DESKTOP') {
       const synced = await syncFromDesktopApp(true);
       sendResponse(synced);
+      return;
+    }
+
+    if (msg?.type === 'INJECT_ACTIVE_TAB') {
+      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!activeTab?.id) {
+        sendResponse({ ok: false, error: 'Aucun onglet actif.' });
+        return;
+      }
+      const ok = await ensureAutomatorInjected(activeTab.id);
+      await syncFromDesktopApp(false);
+      const state = await getState();
+      chrome.tabs.sendMessage(activeTab.id, { type: 'SHOW_HUD' }).catch(() => {});
+      chrome.tabs.sendMessage(activeTab.id, { type: 'STATE_UPDATED', state, advance: false }).catch(() => {});
+      sendResponse({ ok, url: activeTab.url || '', state });
       return;
     }
 
@@ -308,8 +334,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const flowTab = await openOrFocusFlowTab();
         if (flowTab?.id) {
           setTimeout(() => {
+            chrome.tabs.sendMessage(flowTab.id, { type: 'SHOW_HUD' }).catch(() => {});
             chrome.tabs.sendMessage(flowTab.id, { type: 'STATE_UPDATED', state: next, advance: true }).catch(() => {});
-          }, 1500);
+          }, 1200);
         }
       }
       sendResponse({ ok: true, state: next });
