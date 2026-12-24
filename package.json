@@ -1,7 +1,7 @@
 {
   "name": "duo-cut-studio",
   "private": true,
-  "version": "1.10.0",
+  "version": "1.11.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -72,7 +72,8 @@
     "publish": {
       "provider": "github",
       "owner": "mistersamy003",
-      "repo": "Duo-Cut-Studio"
+      "repo": "Duo-Cut-Studio",
+      "releaseType": "release"
     }
   }
 }

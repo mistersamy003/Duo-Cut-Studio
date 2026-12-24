@@ -1,0 +1,62 @@
+name: Installeur Windows (GitHub Releases)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'package.json'
+      - 'electron-main.cjs'
+      - 'preload.cjs'
+      - 'vault.cjs'
+      - 'server.ts'
+      - 'index.html'
+      - 'vite.config.ts'
+      - 'src/**'
+      - 'public/icon.ico'
+      - '.github/workflows/windows-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Configurer Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Installer les dépendances
+        run: npm install --legacy-peer-deps
+
+      - name: Compiler l'interface et le serveur
+        run: |
+          npm run build
+          npm run build:server
+
+      - name: Lire la version dans package.json
+        id: pkg
+        shell: bash
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Construire et publier l'installeur Windows (NSIS + latest.yml)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --publish always
+
+      - name: Publier la release si elle est restée en brouillon
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ steps.pkg.outputs.version }}
+        run: |
+          gh release edit "$TAG" --draft=false --latest || true
