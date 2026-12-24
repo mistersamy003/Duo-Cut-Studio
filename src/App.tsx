@@ -12,6 +12,8 @@ import { InspectorPanel } from "./components/InspectorPanel";
 import { Timeline } from "./components/Timeline";
 import { AutoVideoModal } from "./components/AutoVideoModal";
 import { ExportModal } from "./components/ExportModal";
+import { ThumbnailModal } from "./components/ThumbnailModal";
+import { YouTubePublishModal } from "./components/YouTubePublishModal";
 
 const StudioShell: React.FC = () => {
   const { toast } = useEditor();
@@ -34,6 +36,8 @@ const StudioShell: React.FC = () => {
       {/* Modales */}
       <AutoVideoModal />
       <ExportModal />
+      <ThumbnailModal />
+      <YouTubePublishModal />
 
       {/* Feedback discret */}
       {toast && (

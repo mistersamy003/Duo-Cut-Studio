@@ -212,6 +212,339 @@ Produis un titre accrocheur YouTube, un résumé court, la liste des chapitres, 
   }
 });
 
+// Check which optional voiceover providers are configured on the server
+app.get("/api/tts/status", (_req, res) => {
+  res.json({
+    browser: true,
+    elevenlabs: Boolean(process.env.ELEVENLABS_API_KEY && process.env.ELEVENLABS_API_KEY.trim().length > 0),
+    minimax: Boolean(
+      process.env.MINIMAX_API_KEY &&
+        process.env.MINIMAX_API_KEY.trim().length > 0 &&
+        process.env.MINIMAX_GROUP_ID &&
+        process.env.MINIMAX_GROUP_ID.trim().length > 0
+    ),
+  });
+});
+
+// Server-side proxy for ElevenLabs and MiniMax Audio official APIs (keeps secrets on the server)
+app.post("/api/tts/generate", async (req, res) => {
+  try {
+    const provider = req.body?.provider === "minimax" ? "minimax" : "elevenlabs";
+    const text = typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 1200) : "";
+    const voiceId = typeof req.body?.voiceId === "string" ? req.body.voiceId.trim().slice(0, 80) : "";
+    const speed = Number.isFinite(Number(req.body?.speed))
+      ? Math.max(0.7, Math.min(1.4, Number(req.body.speed)))
+      : 1.0;
+
+    if (!text) {
+      res.status(400).json({ error: "EMPTY_TEXT", message: "Le texte de voix off est vide." });
+      return;
+    }
+
+    if (provider === "elevenlabs") {
+      const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
+      if (!apiKey) {
+        res.status(503).json({
+          error: "PROVIDER_NOT_CONFIGURED",
+          provider: "elevenlabs",
+          message:
+            "Clé serveur ELEVENLABS_API_KEY non configurée dans Settings > Secrets. Vous pouvez basculer sur MiniMax, la voix navigateur gratuite, ou copier le script vers elevenlabs.io.",
+        });
+        return;
+      }
+
+      const targetVoice = voiceId && /^[a-zA-Z0-9]+$/.test(voiceId) ? voiceId : "pNInz6obpgDQGcFmaJgB";
+      const upstream = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${targetVoice}`, {
+        method: "POST",
+        headers: {
+          "xi-api-key": apiKey,
+          "Content-Type": "application/json",
+          Accept: "audio/mpeg",
+        },
+        body: JSON.stringify({
+          text,
+          model_id: "eleven_multilingual_v2",
+          voice_settings: {
+            stability: 0.55,
+            similarity_boost: 0.78,
+            speed,
+          },
+        }),
+      });
+
+      if (!upstream.ok) {
+        const isQuota = upstream.status === 402 || upstream.status === 429;
+        res.status(isQuota ? 429 : upstream.status).json({
+          error: isQuota ? "QUOTA_EXCEEDED" : "UPSTREAM_ERROR",
+          provider: "elevenlabs",
+          message: isQuota
+            ? "Crédits ElevenLabs épuisés ou limite atteinte. Basculez vers MiniMax Audio ou la voix navigateur."
+            : `ElevenLabs a retourné une erreur (${upstream.status}).`,
+        });
+        return;
+      }
+
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.json({
+        provider: "elevenlabs",
+        mimeType: "audio/mpeg",
+        audioBase64: buf.toString("base64"),
+      });
+      return;
+    }
+
+    // MiniMax Audio (T2A v2)
+    const mmKey = process.env.MINIMAX_API_KEY?.trim();
+    const mmGroup = process.env.MINIMAX_GROUP_ID?.trim();
+    if (!mmKey || !mmGroup) {
+      res.status(503).json({
+        error: "PROVIDER_NOT_CONFIGURED",
+        provider: "minimax",
+        message:
+          "Clés serveur MINIMAX_API_KEY et MINIMAX_GROUP_ID non configurées dans Settings > Secrets. Utilisez la voix navigateur gratuite ou l'export script vers minimax.io/audio.",
+      });
+      return;
+    }
+
+    const mmRes = await fetch(`https://api.minimax.io/v1/t2a_v2?GroupId=${encodeURIComponent(mmGroup)}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${mmKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "speech-02-hd",
+        text,
+        stream: false,
+        voice_setting: {
+          voice_id: voiceId || "French_DeepNarrator",
+          speed,
+          vol: 1.0,
+          pitch: 0,
+        },
+        audio_setting: {
+          sample_rate: 32000,
+          bitrate: 128000,
+          format: "mp3",
+          channel: 1,
+        },
+      }),
+    });
+
+    if (!mmRes.ok) {
+      const isQuota = mmRes.status === 402 || mmRes.status === 429;
+      res.status(isQuota ? 429 : mmRes.status).json({
+        error: isQuota ? "QUOTA_EXCEEDED" : "UPSTREAM_ERROR",
+        provider: "minimax",
+        message: isQuota
+          ? "Crédits MiniMax Audio épuisés ou limite atteinte. Basculez vers la voix navigateur gratuite."
+          : `MiniMax Audio a retourné une erreur (${mmRes.status}).`,
+      });
+      return;
+    }
+
+    const mmJson = (await mmRes.json()) as {
+      data?: { audio?: string };
+      base_resp?: { status_code?: number; status_msg?: string };
+    };
+    const hexAudio = mmJson.data?.audio;
+    if (!hexAudio) {
+      res.status(502).json({
+        error: "EMPTY_AUDIO",
+        provider: "minimax",
+        message: mmJson.base_resp?.status_msg || "MiniMax n'a retourné aucun flux audio.",
+      });
+      return;
+    }
+
+    const audioBuf = Buffer.from(hexAudio, "hex");
+    res.json({
+      provider: "minimax",
+      mimeType: "audio/mpeg",
+      audioBase64: audioBuf.toString("base64"),
+    });
+  } catch (err) {
+    console.error("[/api/tts/generate] error:", err instanceof Error ? err.message : err);
+    res.status(500).json({
+      error: "TTS_FAILED",
+      message: "Impossible de générer l'audio pour le moment.",
+    });
+  }
+});
+
+// Generate full French YouTube SEO metadata (titles, description, tags, pinned comment)
+app.post("/api/generate-seo", async (req, res) => {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || apiKey.trim().length === 0) {
+      res.status(503).json({
+        error: "GEMINI_API_KEY_MISSING",
+        message: "Clé API Gemini absente. Utilisez le générateur SEO local intégré.",
+      });
+      return;
+    }
+
+    const title = typeof req.body?.title === "string" ? req.body.title.trim().slice(0, 140) : "Vidéo YouTube";
+    const chapters = Array.isArray(req.body?.chapters)
+      ? req.body.chapters.slice(0, 20).map((c: unknown) => String(c).slice(0, 80))
+      : [];
+    const excerpt = typeof req.body?.excerpt === "string" ? req.body.excerpt.trim().slice(0, 1400) : "";
+
+    const seoSchema = {
+      type: "object",
+      properties: {
+        titles: {
+          type: "array",
+          items: { type: "string" },
+          description: "3 propositions de titres YouTube ultra-cliquables en français (max 70 caractères)",
+        },
+        description: {
+          type: "string",
+          description: "Description SEO complète en français avec accroche, chapitres horodatés, appel à l'action et 5 hashtags",
+        },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "15 à 18 tags SEO YouTube pertinents en français (mots-clés courte et longue traîne)",
+        },
+        pinnedComment: {
+          type: "string",
+          description: "Commentaire épinglé engageant posant une question au public",
+        },
+      },
+      required: ["titles", "description", "tags", "pinnedComment"],
+    };
+
+    const interaction = await ai.interactions.create({
+      model: "gemini-helium",
+      store: false,
+      generation_config: { thinking_level: "low" },
+      system_instruction:
+        "Tu es un expert SEO YouTube francophone spécialisé dans les chaînes à forte rétention et les documentaires/storytime. Réponds uniquement en JSON valide.",
+      input: `Titre de projet : ${title}
+Chapitres horodatés :
+${chapters.join("\n") || "00:00 Introduction"}
+
+Extrait du script :
+${excerpt}
+
+Génère un pack SEO YouTube complet optimisé pour le référencement et le taux de clic (CTR).`,
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: seoSchema,
+      },
+    });
+
+    const raw = interaction.output_text?.trim();
+    if (!raw) {
+      res.status(502).json({ error: "EMPTY_RESPONSE", message: "Réponse SEO vide." });
+      return;
+    }
+
+    res.json({ source: "gemini", ...JSON.parse(raw) });
+  } catch (err) {
+    console.error("[/api/generate-seo] error:", err instanceof Error ? err.message : err);
+    res.status(500).json({
+      error: "SEO_FAILED",
+      message: "La génération SEO via Gemini a échoué. Utilisez le bouton SEO local.",
+    });
+  }
+});
+
+// Generate cartoon storytime thumbnail concept & prompts matching the 3 user reference layouts
+app.post("/api/generate-thumbnail-concept", async (req, res) => {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || apiKey.trim().length === 0) {
+      res.status(503).json({
+        error: "GEMINI_API_KEY_MISSING",
+        message: "Clé API Gemini absente. Utilisez le concept local instantané.",
+      });
+      return;
+    }
+
+    const title = typeof req.body?.title === "string" ? req.body.title.trim().slice(0, 140) : "";
+    const excerpt = typeof req.body?.excerpt === "string" ? req.body.excerpt.trim().slice(0, 1000) : "";
+
+    const schema = {
+      type: "object",
+      properties: {
+        stickerText: { type: "string", description: "Court texte choc en majuscules (2 à 3 mots, ex: J'AI DIT...)" },
+        mainPrompt: {
+          type: "string",
+          description:
+            "English prompt for vibrant 2D cartoon comic illustration, bold black ink outlines, expressive characters, high-contrast YouTube storytime art style, no text",
+        },
+        dossierTitle: { type: "string", description: "2 lignes courtes ex: DOSSIER\\nCONFIDENTIEL :" },
+        dossierSubtitle: { type: "string", description: "2 lignes rouges ex: LE SECRET\\nCACHÉ" },
+        headlineTop: { type: "string", description: "2 mots blancs ex: LA VÉRITÉ" },
+        headlineBottom: { type: "string", description: "2 mots jaunes ex: CACHÉE !" },
+        characterPrompt: {
+          type: "string",
+          description:
+            "English prompt for shocked expressive 2D cartoon character portrait, thick black outlines, clean vibrant colors, dramatic lighting, plain warm dark background, no text",
+        },
+        step1Label: { type: "string" },
+        step2Label: { type: "string" },
+        step3Label: { type: "string" },
+        step3HeadlineTop: { type: "string" },
+        step3HeadlineBottom: { type: "string" },
+        step1Prompt: { type: "string", description: "English 2D cartoon comic style scene 1 (problem/beginning), no text" },
+        step2Prompt: { type: "string", description: "English 2D cartoon comic style scene 2 (discovery/twist), no text" },
+        step3Prompt: { type: "string", description: "English 2D cartoon comic style scene 3 (victory/payoff), no text" },
+      },
+      required: [
+        "stickerText",
+        "mainPrompt",
+        "dossierTitle",
+        "dossierSubtitle",
+        "headlineTop",
+        "headlineBottom",
+        "characterPrompt",
+        "step1Label",
+        "step2Label",
+        "step3Label",
+        "step3HeadlineTop",
+        "step3HeadlineBottom",
+        "step1Prompt",
+        "step2Prompt",
+        "step3Prompt",
+      ],
+    };
+
+    const interaction = await ai.interactions.create({
+      model: "gemini-helium",
+      store: false,
+      generation_config: { thinking_level: "low" },
+      system_instruction:
+        "Tu es un directeur artistique de miniatures YouTube francophones virales au style illustration cartoon 2D aux contours noirs épais (storytime/mystère). Les textes français doivent être ultra-courts et percutants. Les prompts d'images doivent être en anglais sans texte inclus.",
+      input: `Titre de la vidéo : ${title}
+Résumé / extrait : ${excerpt}
+
+Propose les textes courts et les prompts d'illustrations cartoon 2D pour les 3 formats : Scène Choc + Bulle, Dossier Secret + Réaction, et Progression 3 Étapes.`,
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema,
+      },
+    });
+
+    const raw = interaction.output_text?.trim();
+    if (!raw) {
+      res.status(502).json({ error: "EMPTY_RESPONSE", message: "Concept miniature vide." });
+      return;
+    }
+    res.json({ source: "gemini", ...JSON.parse(raw) });
+  } catch (err) {
+    console.error("[/api/generate-thumbnail-concept] error:", err instanceof Error ? err.message : err);
+    res.status(500).json({
+      error: "THUMBNAIL_CONCEPT_FAILED",
+      message: "Impossible de générer le concept via Gemini.",
+    });
+  }
+});
+
 async function startServer() {
   if (!isProduction) {
     const { createServer: createViteServer } = await import("vite");

@@ -8,6 +8,9 @@ export const ExportModal: React.FC = () => {
   const {
     exportModalOpen,
     setExportModalOpen,
+    setYoutubeModalOpen,
+    setExportedVideoBlob,
+    setExportedVideoFilename,
     project,
     totalDuration,
     pause,
@@ -86,7 +89,9 @@ export const ExportModal: React.FC = () => {
       const filename = `${safeName}.${result.extension}`;
       const sizeMb = (result.blob.size / (1024 * 1024)).toFixed(2);
       setDownloadInfo({ url, filename, sizeMb });
-      showToast(`Export terminé (${sizeMb} Mo)`);
+      setExportedVideoBlob(result.blob);
+      setExportedVideoFilename(filename);
+      showToast(`Export terminé (${sizeMb} Mo) — prêt pour YouTube !`);
     } catch (err) {
       if (!controller.signal.aborted) {
         setErrorMsg(err instanceof Error ? err.message : "Échec de l'exportation vidéo.");
@@ -220,14 +225,26 @@ export const ExportModal: React.FC = () => {
                   {downloadInfo.filename} · {downloadInfo.sizeMb} Mo
                 </p>
               </div>
-              <a
-                href={downloadInfo.url}
-                download={downloadInfo.filename}
-                className="px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#052E16] text-xs font-bold flex items-center gap-1.5 shrink-0 transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Télécharger
-              </a>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportModalOpen(false);
+                    setYoutubeModalOpen(true);
+                  }}
+                  className="px-2.5 py-1.5 rounded-md bg-[#DC2626] hover:bg-[#EF4444] text-white text-xs font-semibold transition-colors"
+                >
+                  YouTube
+                </button>
+                <a
+                  href={downloadInfo.url}
+                  download={downloadInfo.filename}
+                  className="px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#052E16] text-xs font-bold flex items-center gap-1.5 shrink-0 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Télécharger
+                </a>
+              </div>
             </div>
           )}
         </div>

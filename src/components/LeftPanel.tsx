@@ -28,6 +28,7 @@ import { audioEngine } from "../engine/audioEngine";
 import { ttsEngine } from "../engine/ttsEngine";
 import { buildPollinationsUrl } from "../engine/demoGenerator";
 import { formatRulerTime } from "../engine/canvasRenderer";
+import { VoiceStudioTab } from "./VoiceStudioTab";
 
 const TABS: Array<{ id: LeftPanelTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: "ai", label: "IA & Script", icon: Wand2 },
@@ -55,18 +56,7 @@ export const LeftPanel: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const [brollQuery, setBrollQuery] = useState("");
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [aiSubTab, setAiSubTab] = useState<"storyboard" | "voice">("storyboard");
-
-  useEffect(() => {
-    const loadVoices = () => setVoices(ttsEngine.getVoices());
-    loadVoices();
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.addEventListener("voiceschanged", loadVoices);
-      return () => window.speechSynthesis.removeEventListener("voiceschanged", loadVoices);
-    }
-    return undefined;
-  }, []);
 
   const handleLocalUpload = (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -267,114 +257,7 @@ export const LeftPanel: React.FC = () => {
                 </div>
               )}
 
-              {aiSubTab === "voice" && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between text-xs py-1">
-                    <span className="text-[#E4E4E7] font-medium">Activer la synthèse vocale</span>
-                    <input
-                      type="checkbox"
-                      checked={project.voiceSettings.enabled}
-                      onChange={(e) =>
-                        dispatch({
-                          type: "UPDATE_VOICE_SETTINGS",
-                          patch: { enabled: e.target.checked },
-                        })
-                      }
-                      className="accent-[#7C5CFF] w-4 h-4"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs text-[#A1A1AA] block">Voix française (navigateur)</label>
-                    <select
-                      value={project.voiceSettings.voiceURI}
-                      onChange={(e) =>
-                        dispatch({
-                          type: "UPDATE_VOICE_SETTINGS",
-                          patch: { voiceURI: e.target.value },
-                        })
-                      }
-                      className="w-full bg-[#111115] border border-[#2C2C35] rounded-md px-2.5 py-2 text-xs text-white outline-none focus:border-[#7C5CFF]"
-                    >
-                      <option value="">Voix française par défaut</option>
-                      {voices.map((v) => (
-                        <option key={v.voiceURI} value={v.voiceURI}>
-                          {v.name} ({v.lang})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between text-xs">
-                      <span className="text-[#A1A1AA]">Débit</span>
-                      <span className="font-mono-time text-white">{project.voiceSettings.rate.toFixed(2)}×</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.7}
-                      max={1.5}
-                      step={0.05}
-                      value={project.voiceSettings.rate}
-                      onChange={(e) =>
-                        dispatch({
-                          type: "UPDATE_VOICE_SETTINGS",
-                          patch: { rate: Number(e.target.value) },
-                        })
-                      }
-                      className="studio-slider w-full"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between text-xs">
-                      <span className="text-[#A1A1AA]">Tonalité</span>
-                      <span className="font-mono-time text-white">{project.voiceSettings.pitch.toFixed(2)}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.7}
-                      max={1.3}
-                      step={0.05}
-                      value={project.voiceSettings.pitch}
-                      onChange={(e) =>
-                        dispatch({
-                          type: "UPDATE_VOICE_SETTINGS",
-                          patch: { pitch: Number(e.target.value) },
-                        })
-                      }
-                      className="studio-slider w-full"
-                    />
-                  </div>
-
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const sample =
-                          project.scenes[0]?.narration ||
-                          "Bienvenue dans Duo Cut Studio, votre éditeur vidéo automatisé.";
-                        ttsEngine.speak(sample, project.voiceSettings);
-                      }}
-                      className="flex-1 py-2 px-3 rounded-lg bg-[#24242D] hover:bg-[#30303C] text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors"
-                    >
-                      <Play className="w-3.5 h-3.5 text-[#7C5CFF]" />
-                      Pré-écouter
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => ttsEngine.stop()}
-                      className="py-2 px-3 rounded-lg bg-[#1C1C22] hover:bg-[#272730] text-xs font-medium text-[#A1A1AA] hover:text-white transition-colors"
-                    >
-                      Stop
-                    </button>
-                  </div>
-
-                  <p className="text-[11px] text-[#9A9AA6] leading-relaxed">
-                    La synthèse vocale utilise l&apos;API native gratuite du navigateur (<span className="font-mono-time">speechSynthesis</span>). Aucune clé ni quota requis.
-                  </p>
-                </div>
-              )}
+              {aiSubTab === "voice" && <VoiceStudioTab />}
             </>
           )}
 

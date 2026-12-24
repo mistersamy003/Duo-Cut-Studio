@@ -520,6 +520,18 @@ interface EditorContextValue {
   setAutoModalOpen: (v: boolean) => void;
   exportModalOpen: boolean;
   setExportModalOpen: (v: boolean) => void;
+  thumbnailModalOpen: boolean;
+  setThumbnailModalOpen: (v: boolean) => void;
+  youtubeModalOpen: boolean;
+  setYoutubeModalOpen: (v: boolean) => void;
+  thumbnailBlob: Blob | null;
+  setThumbnailBlob: (b: Blob | null) => void;
+  thumbnailPreviewUrl: string | null;
+  setThumbnailPreviewUrl: (url: string | null) => void;
+  exportedVideoBlob: Blob | null;
+  setExportedVideoBlob: (b: Blob | null) => void;
+  exportedVideoFilename: string | null;
+  setExportedVideoFilename: (name: string | null) => void;
   toast: string | null;
   showToast: (msg: string) => void;
   dispatch: React.Dispatch<Action>;
@@ -558,6 +570,12 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [autoModalOpen, setAutoModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [thumbnailModalOpen, setThumbnailModalOpen] = useState(false);
+  const [youtubeModalOpen, setYoutubeModalOpen] = useState(false);
+  const [thumbnailBlob, setThumbnailBlob] = useState<Blob | null>(null);
+  const [thumbnailPreviewUrl, setThumbnailPreviewUrl] = useState<string | null>(null);
+  const [exportedVideoBlob, setExportedVideoBlob] = useState<Blob | null>(null);
+  const [exportedVideoFilename, setExportedVideoFilename] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
@@ -781,7 +799,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (autoModalOpen || exportModalOpen) return;
+      if (autoModalOpen || exportModalOpen || thumbnailModalOpen || youtubeModalOpen) return;
 
       if (e.code === "Space") {
         e.preventDefault();
@@ -810,7 +828,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [autoModalOpen, exportModalOpen, togglePlay, undo, redo, deleteSelected, setCurrentTime, showToast]);
+  }, [autoModalOpen, exportModalOpen, thumbnailModalOpen, youtubeModalOpen, togglePlay, undo, redo, deleteSelected, setCurrentTime, showToast]);
 
   const value: EditorContextValue = {
     project,
@@ -842,6 +860,18 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setAutoModalOpen,
     exportModalOpen,
     setExportModalOpen,
+    thumbnailModalOpen,
+    setThumbnailModalOpen,
+    youtubeModalOpen,
+    setYoutubeModalOpen,
+    thumbnailBlob,
+    setThumbnailBlob,
+    thumbnailPreviewUrl,
+    setThumbnailPreviewUrl,
+    exportedVideoBlob,
+    setExportedVideoBlob,
+    exportedVideoFilename,
+    setExportedVideoFilename,
     toast,
     showToast,
     dispatch,
