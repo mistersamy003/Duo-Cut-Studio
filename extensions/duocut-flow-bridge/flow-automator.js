@@ -1,5 +1,8 @@
 // Content script injected into Google Flow (https://labs.google/*, https://flow.google/*, etc.)
-// Built WITHOUT innerHTML (100% TrustedHTML / CSP safe) with Shadow DOM HUD + autonomous virtual AI cursor.
+// v1.5.0: Reads the ENTIRE semantic DOM of Google Flow (labels, aria-labels, roles, icons, zones, status texts),
+// asks the local Duo Cut Studio Gemini AI (/api/flow/decide) which exact element ref to click,
+// and moves the visible autonomous AI cursor with live reasoning.
+// Zero innerHTML (100% TrustedHTML / CSP safe).
 (() => {
   if (window.__duocutFlowAutomatorLoaded) {
     if (typeof window.__duocutShowHud === 'function') window.__duocutShowHud();
@@ -13,12 +16,12 @@
   let bodyEl = null;
   let miniBtn = null;
   let statusEl = null;
+  let readEl = null;
   let titleEl = null;
   let promptEl = null;
   let badgeEl = null;
   let toggleBtn = null;
 
-  // Virtual AI cursor overlay elements
   let cursorEl = null;
   let cursorLabelEl = null;
   let cursorRippleLayer = null;
@@ -56,9 +59,17 @@
     }
   }
 
+  function sendAsync(msg) {
+    return new Promise((resolve) => safeSend(msg, resolve));
+  }
+
   function updateStatus(text) {
     if (statusEl) statusEl.textContent = text;
     safeSend({ type: 'UPDATE_PREFS', statusText: text });
+  }
+
+  function updateReadInfo(text) {
+    if (readEl) readEl.textContent = text;
   }
 
   function ensureGlobalPickStyle() {
@@ -135,7 +146,7 @@
         right: 18px;
         bottom: 18px;
         pointer-events: auto;
-        width: 332px;
+        width: 342px;
         background: rgba(15, 15, 22, 0.96);
         border: 1px solid rgba(124, 92, 255, 0.85);
         border-radius: 14px;
@@ -168,17 +179,27 @@
       }
       .dc-icon-btn:hover { color: #FFFFFF; }
       .dc-prompt {
-        margin: 8px 0;
+        margin: 8px 0 6px;
         padding: 7px 8px;
         border-radius: 8px;
         background: #1A1A25;
         border: 1px solid #2C2C3A;
         color: #E4E4E7;
         font-size: 11px;
-        max-height: 76px;
+        max-height: 70px;
         overflow-y: auto;
-        line-height: 1.38;
+        line-height: 1.35;
         word-break: break-word;
+      }
+      .dc-read {
+        font-size: 10px;
+        color: #A7F3D0;
+        background: rgba(16, 185, 129, 0.1);
+        border: 1px solid rgba(16, 185, 129, 0.25);
+        border-radius: 6px;
+        padding: 4px 7px;
+        margin-bottom: 6px;
+        line-height: 1.28;
       }
       .dc-status {
         font-size: 10.5px;
@@ -208,7 +229,6 @@
       }
       .dc-btn-primary:hover { filter: brightness(1.08); }
 
-      /* Autonomous AI Cursor Overlay */
       .dc-cursor {
         position: fixed;
         top: 0;
@@ -216,7 +236,7 @@
         pointer-events: none;
         opacity: 0;
         transform: translate3d(0, 0, 0);
-        transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+        transition: transform 0.48s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
         z-index: 2147483647;
         display: flex;
         align-items: flex-start;
@@ -226,14 +246,17 @@
       .dc-cursor-label {
         margin-top: 18px;
         margin-left: -4px;
-        background: rgba(15, 15, 22, 0.94);
-        border: 1px solid rgba(124, 92, 255, 0.9);
+        background: rgba(15, 15, 22, 0.96);
+        border: 1px solid rgba(124, 92, 255, 0.95);
         color: #FFFFFF;
         font-size: 11px;
         font-weight: 600;
-        padding: 4px 9px;
+        padding: 4px 10px;
         border-radius: 999px;
         white-space: nowrap;
+        max-width: 280px;
+        overflow: hidden;
+        text-overflow: ellipsis;
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
       }
       .dc-ripple {
@@ -255,20 +278,18 @@
     `;
     shadow.appendChild(style);
 
-    // Ripple layer + AI cursor
     cursorRippleLayer = el('div');
     cursorEl = el('div', 'dc-cursor');
     cursorLabelEl = el('div', 'dc-cursor-label', 'IA Duo Cut');
     cursorEl.append(createPointerSvg(), cursorLabelEl);
     shadow.append(cursorRippleLayer, cursorEl);
 
-    // Control Card
     hudCard = el('div', 'dc-card');
 
     const header = el('div', 'dc-row');
     titleEl = el('span', 'dc-title', 'Duo Cut · Google Flow');
     const right = el('div', 'dc-right');
-    badgeEl = el('span', 'dc-badge', 'v1.3');
+    badgeEl = el('span', 'dc-badge', 'v1.5');
     miniBtn = el('button', 'dc-icon-btn', '−');
     miniBtn.type = 'button';
     miniBtn.title = 'Réduire';
@@ -277,10 +298,11 @@
 
     bodyEl = el('div');
     promptEl = el('div', 'dc-prompt', 'Cliquez « Sync Duo Cut » ou envoyez vos scènes depuis Duo Cut Studio.');
+    readEl = el('div', 'dc-read', 'Lecture page Flow prête');
     statusEl = el('div', 'dc-status', 'Extension active sur Google Flow ✓');
 
     const actions = el('div', 'dc-actions');
-    const injectBtn = el('button', 'dc-btn dc-btn-primary', 'Coller & générer cette scène');
+    const injectBtn = el('button', 'dc-btn dc-btn-primary', 'Analyser & générer cette scène');
     injectBtn.type = 'button';
     const syncBtn = el('button', 'dc-btn', 'Sync Duo Cut');
     syncBtn.type = 'button';
@@ -292,12 +314,11 @@
     copyBtn.type = 'button';
     actions.append(injectBtn, syncBtn, skipBtn, toggleBtn, copyBtn);
 
-    bodyEl.append(promptEl, statusEl, actions);
+    bodyEl.append(promptEl, readEl, statusEl, actions);
     hudCard.append(header, bodyEl);
     shadow.appendChild(hudCard);
 
-    const mountTarget = document.body || document.documentElement;
-    mountTarget.appendChild(hudHost);
+    (document.body || document.documentElement).appendChild(hudHost);
 
     miniBtn.addEventListener('click', () => {
       minimized = !minimized;
@@ -365,23 +386,22 @@
     setTimeout(() => dot.remove(), 600);
   }
 
-  function scheduleHideCursor(delayMs = 2600) {
+  function scheduleHideCursor(delayMs = 2400) {
     if (cursorHideTimer) clearTimeout(cursorHideTimer);
     cursorHideTimer = setTimeout(() => {
       if (cursorEl && !runningNow) cursorEl.classList.remove('dc-visible');
     }, delayMs);
   }
 
-  async function moveCursorTo(target, label, waitMs = 540) {
+  async function moveCursorTo(target, label, waitMs = 480) {
     buildHud();
     if (!cursorEl || !target) return { x: cursorX, y: cursorY };
-
     try {
-      target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      target.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
     } catch {
       // ignore
     }
-    await sleep(160);
+    await sleep(110);
     const rect = target.getBoundingClientRect();
     const x = Math.max(10, Math.min(window.innerWidth - 16, rect.left + rect.width / 2));
     const y = Math.max(10, Math.min(window.innerHeight - 16, rect.top + rect.height / 2));
@@ -415,7 +435,7 @@
       if (typeof target.focus === 'function') target.focus({ preventScroll: true });
       target.dispatchEvent(new PointerEvent('pointerup', { ...opts, buttons: 0 }));
       target.dispatchEvent(new MouseEvent('mouseup', { ...opts, buttons: 0 }));
-      target.dispatchEvent(new MouseEvent('click', { ...opts, buttons: 0 }));
+      target.click();
     } catch {
       if (typeof target.click === 'function') target.click();
     }
@@ -423,9 +443,9 @@
 
   async function humanClick(target, label) {
     if (!target) return false;
-    const { x, y } = await moveCursorTo(target, label, 540);
+    const { x, y } = await moveCursorTo(target, label, 480);
     showRipple(x, y);
-    await sleep(90);
+    await sleep(80);
     dispatchRealClick(target, x, y);
     await sleep(220);
     return true;
@@ -444,7 +464,7 @@
 
     if (!total) {
       titleEl.textContent = 'Duo Cut · Google Flow';
-      badgeEl.textContent = 'v1.3 · Prêt';
+      badgeEl.textContent = 'v1.5 · Prêt';
       promptEl.textContent = 'Envoyez une file depuis l’onglet Flow de Duo Cut Studio, puis cliquez « Sync Duo Cut ».';
       statusEl.textContent = state.statusText || 'Extension active sur Google Flow ✓';
       toggleBtn.textContent = 'Pause';
@@ -471,35 +491,64 @@
     if (!node) return false;
     const rect = node.getBoundingClientRect();
     const st = getComputedStyle(node);
-    return rect.width > 8 && rect.height > 8 && st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity) > 0.05;
-  }
-
-  function isEnabledButton(btn) {
-    if (!btn || !isVisible(btn)) return false;
-    if (btn.disabled) return false;
-    if (btn.getAttribute('aria-disabled') === 'true') return false;
-    return true;
+    return (
+      rect.width > 8 &&
+      rect.height > 8 &&
+      st.visibility !== 'hidden' &&
+      st.display !== 'none' &&
+      Number(st.opacity) > 0.05
+    );
   }
 
   function isInsideHud(node) {
     return Boolean(node && node.closest && node.closest('#duocut-flow-hud-host'));
   }
 
-  async function tryClickMatching(patterns, description) {
-    const candidates = Array.from(
-      document.querySelectorAll('button, a[role="button"], [role="button"], [role="option"], [role="menuitem"], [role="tab"]')
-    );
-    for (const node of candidates) {
-      if (!isEnabledButton(node) || isInsideHud(node)) continue;
-      const text = `${node.textContent || ''} ${node.getAttribute('aria-label') || ''} ${node.getAttribute('title') || ''}`.trim();
-      if (patterns.some((re) => re.test(text))) {
-        if (description) updateStatus(`${description}…`);
-        await humanClick(node, description || text.slice(0, 28));
-        await sleep(220);
-        return true;
-      }
+  function getAccessibleLabel(node) {
+    const parts = [
+      node.getAttribute('aria-label') || '',
+      node.getAttribute('title') || '',
+      node.getAttribute('placeholder') || '',
+      node.getAttribute('data-placeholder') || '',
+      node.getAttribute('data-tooltip') || '',
+    ];
+    const ariaLabelled = node.getAttribute('aria-labelledby');
+    if (ariaLabelled) {
+      ariaLabelled.split(/\s+/).forEach((id) => {
+        const refNode = document.getElementById(id);
+        if (refNode) parts.push(refNode.textContent || '');
+      });
     }
-    return false;
+    const text = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+    if (text) parts.push(text.slice(0, 80));
+    return parts.filter(Boolean).join(' · ').slice(0, 120);
+  }
+
+  function detectIconHint(node) {
+    const text = (node.textContent || '').trim().toLowerCase();
+    if (/arrow_forward|arrow_upward|north_east|send/.test(text)) return 'arrow-submit';
+    if (/^stop$|stop_circle/.test(text)) return 'square-stop';
+    if (/settings|tune/.test(text)) return 'gear-settings';
+    if (/auto_awesome|spark/.test(text)) return 'spark-toggle';
+    if (/^add$|add_circle/.test(text)) return 'plus-add';
+
+    const label = getAccessibleLabel(node).toLowerCase();
+    if (/\bstop\b|arrêter|arreter|interrompre|cancel|annuler/.test(label)) return 'square-stop';
+    if (/envoyer|send|submit|soumettre|générer|generer|generate|lancer/.test(label)) return 'arrow-submit';
+    if (/param|réglage|reglage|setting|config|tune/.test(label)) return 'gear-settings';
+
+    const svg = node.querySelector('svg');
+    if (svg) {
+      const hasOnlyRect = Boolean(svg.querySelector('rect')) && !svg.querySelector('path, polyline, polygon, circle');
+      if (hasOnlyRect) return 'square-stop';
+      const paths = Array.from(svg.querySelectorAll('path')).map((p) => p.getAttribute('d') || '').join(' ');
+      if (node.getAttribute('role') === 'switch' || node.getAttribute('aria-checked') !== null) return 'spark-toggle';
+      if (paths.length > 0 && node.getBoundingClientRect().width <= 54) {
+        if (node.closest('form') || node.getAttribute('type') === 'submit') return 'arrow-submit';
+      }
+      return 'svg';
+    }
+    return '';
   }
 
   function findPromptInput() {
@@ -518,62 +567,232 @@
     return null;
   }
 
-  async function ensurePromptInput(maxWaitMs = 15000) {
-    const start = Date.now();
-    let clickedNewProject = false;
-    while (Date.now() - start < maxWaitMs) {
-      const input = findPromptInput();
-      if (input) return input;
-
-      if (!clickedNewProject && Date.now() - start > 1000) {
-        clickedNewProject = await tryClickMatching(
-          [
-            /nouveau\s*projet/i,
-            /new\s*project/i,
-            /create\s*with\s*flow/i,
-            /commencer/i,
-            /get\s*started/i,
-          ],
-          'Ouverture d’un nouveau projet Flow'
-        );
+  function findPromptBar(promptInput) {
+    if (!promptInput) return null;
+    const inputRect = promptInput.getBoundingClientRect();
+    let node = promptInput.parentElement;
+    for (let depth = 0; depth < 6 && node && node !== document.body; depth++) {
+      const r = node.getBoundingClientRect();
+      const btns = Array.from(node.querySelectorAll('button, [role="button"], [role="switch"]')).filter(
+        (b) => isVisible(b) && !isInsideHud(b)
+      );
+      if (
+        btns.length >= 2 &&
+        r.width >= inputRect.width &&
+        r.width <= window.innerWidth * 0.88 &&
+        r.height <= 260
+      ) {
+        return node;
       }
-      await sleep(450);
+      node = node.parentElement;
     }
     return null;
   }
 
-  async function selectModelAndAspect(model, aspectRatio) {
-    const targetRe =
-      model === 'Nano Banana 2'
-        ? [/nano\s*banana\s*2/i, /banana\s*2/i]
-        : [/nano\s*banana\s*pro/i, /banana\s*pro/i];
-    const ok = await tryClickMatching(targetRe, model);
-    if (!ok) {
-      const opened = await tryClickMatching([/model|modèle|nano\s*banana|imagen|veo/i], 'Menu modèle');
-      if (opened) {
-        await sleep(300);
-        await tryClickMatching(targetRe, model);
-      }
+  // Classify semantic zone of any element by inspecting its true DOM ancestry & relationship to the prompt bar
+  function classifyZone(node, promptBar) {
+    if (node.closest('[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper], .cdk-overlay-pane')) {
+      return 'popup-menu';
     }
-
-    const arRe =
-      aspectRatio === '9:16'
-        ? [/9\s*:\s*16/, /portrait/i, /vertical/i]
-        : [/16\s*:\s*9/, /landscape/i, /paysage/i, /horizontal/i];
-    const arOk = await tryClickMatching(arRe, `Format ${aspectRatio}`);
-    if (!arOk) {
-      const openedAr = await tryClickMatching([/aspect|ratio|format|proportions|crop/i], 'Menu format');
-      if (openedAr) {
-        await sleep(260);
-        await tryClickMatching(arRe, `Format ${aspectRatio}`);
-      }
-    }
+    if (promptBar && promptBar.contains(node)) return 'prompt-bar';
+    if (node.closest('aside, nav, [role="navigation"]')) return 'sidebar';
+    if (node.closest('header')) return 'top-header';
+    const rect = node.getBoundingClientRect();
+    if (rect.top < 72) return 'top-header';
+    if (rect.left < window.innerWidth * 0.16 && rect.top < window.innerHeight * 0.78) return 'sidebar';
+    return 'main';
   }
 
-  function getPromptText(node) {
-    if (!node) return '';
-    if (node.tagName === 'TEXTAREA' || node.tagName === 'INPUT') return node.value || '';
-    return node.innerText || node.textContent || '';
+  // READ THE ENTIRE VISIBLE SEMANTIC DOM OF GOOGLE FLOW
+  function readFlowPageSnapshot() {
+    document.querySelectorAll('[data-dc-ref]').forEach((n) => n.removeAttribute('data-dc-ref'));
+
+    const promptInput = findPromptInput();
+    const promptBar = findPromptBar(promptInput);
+    const refMap = new Map();
+    const elements = [];
+
+    const selector = [
+      'button',
+      'a[role="button"]',
+      '[role="button"]',
+      '[role="switch"]',
+      '[role="option"]',
+      '[role="menuitem"]',
+      '[role="menuitemradio"]',
+      '[role="tab"]',
+      '[role="combobox"]',
+      'textarea',
+      'input:not([type="hidden"])',
+      '[contenteditable="true"]',
+      '[role="textbox"]',
+    ].join(',');
+
+    const nodes = Array.from(document.querySelectorAll(selector)).filter(
+      (n) => isVisible(n) && !isInsideHud(n)
+    );
+
+    let idx = 1;
+    for (const node of nodes) {
+      if (elements.length >= 85) break;
+      const ref = `el_${idx++}`;
+      node.setAttribute('data-dc-ref', ref);
+      refMap.set(ref, node);
+
+      const zone = classifyZone(node, promptBar);
+      const role =
+        node.getAttribute('role') ||
+        (node.tagName === 'TEXTAREA' || node.isContentEditable ? 'textbox' : node.tagName.toLowerCase());
+      const rect = node.getBoundingClientRect();
+      const icon = detectIconHint(node);
+      const isInput = role === 'textbox' || node.tagName === 'TEXTAREA' || node.tagName === 'INPUT';
+      const val = isInput
+        ? (node.tagName === 'TEXTAREA' || node.tagName === 'INPUT' ? node.value : node.innerText || node.textContent || '')
+        : '';
+
+      elements.push({
+        ref,
+        zone,
+        role,
+        label: getAccessibleLabel(node),
+        icon,
+        enabled: !node.disabled && node.getAttribute('aria-disabled') !== 'true',
+        checked: node.getAttribute('aria-checked') === 'true' ? true : node.getAttribute('aria-checked') === 'false' ? false : null,
+        valuePreview: String(val || '').trim().slice(0, 60),
+        rightEdge: Math.round(rect.right),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      });
+    }
+
+    // Read visible generation/status texts inside the page (e.g. "Génération de 1 image...", "53 %")
+    const statusTexts = [];
+    const seenTxt = new Set();
+    const textWalker = document.querySelectorAll('div, span, p');
+    for (const t of textWalker) {
+      if (isInsideHud(t) || t.children.length > 0) continue;
+      const txt = (t.textContent || '').trim();
+      if (!txt || txt.length > 90) continue;
+      if (/génération|generating|\b\d{1,3}\s*%|erreur|error|impossible|quota|limite/i.test(txt)) {
+        if (!seenTxt.has(txt)) {
+          seenTxt.add(txt);
+          statusTexts.push(txt);
+          if (statusTexts.length >= 8) break;
+        }
+      }
+    }
+
+    return {
+      url: location.href,
+      title: document.title,
+      hasPromptInput: Boolean(promptInput),
+      elements,
+      statusTexts,
+      refMap,
+    };
+  }
+
+  // Ask Gemini on local server to read the snapshot and choose the exact ref (with safe semantic local fallback!)
+  async function decideAction(goal, snapshot, state) {
+    const aiRes = await sendAsync({
+      type: 'DECIDE_FLOW_ACTION',
+      payload: {
+        goal,
+        model: state.model,
+        aspectRatio: state.aspectRatio,
+        snapshot: {
+          url: snapshot.url,
+          statusTexts: snapshot.statusTexts,
+          elements: snapshot.elements.map(({ ref, zone, role, label, icon, enabled, checked, valuePreview }) => ({
+            ref,
+            zone,
+            role,
+            label,
+            icon,
+            enabled,
+            checked,
+            valuePreview,
+          })),
+        },
+      },
+    });
+
+    if (aiRes?.ok && aiRes.source === 'gemini' && aiRes.action) {
+      updateReadInfo(`IA Gemini (${snapshot.elements.length} él.) : ${aiRes.reason || aiRes.action}`);
+      return aiRes;
+    }
+
+    // Pure semantic local fallback (still reads exact zone/role/label/icon — never blind pixels!)
+    const els = snapshot.elements;
+    const isDanger = (e) => /collection|biblioth|library|dossier|folder|outil|tool|personnage|character/i.test(e.label);
+
+    if (goal === 'ensure_prompt_open') {
+      if (snapshot.hasPromptInput) return { action: 'done', ref: '', reason: 'Champ prompt déjà ouvert' };
+      const btn = els.find(
+        (e) => e.enabled && !isDanger(e) && /nouveau\s*projet|new\s*project|create\s*with\s*flow|commencer|get\s*started/i.test(e.label)
+      );
+      return btn ? { action: 'click', ref: btn.ref, reason: 'Ouverture nouveau projet' } : { action: 'none', ref: '', reason: 'En attente de la page projet' };
+    }
+
+    if (goal === 'focus_prompt') {
+      const box =
+        els.find((e) => e.zone === 'prompt-bar' && e.role === 'textbox') ||
+        els.find((e) => e.role === 'textbox' && e.zone !== 'sidebar' && e.zone !== 'top-header');
+      return box ? { action: 'click', ref: box.ref, reason: 'Focus champ prompt' } : { action: 'none', ref: '', reason: 'Champ prompt introuvable' };
+    }
+
+    if (goal === 'open_settings') {
+      if (els.some((e) => e.zone === 'popup-menu')) return { action: 'done', ref: '', reason: 'Menu déjà ouvert' };
+      const gear = els.find(
+        (e) => e.zone === 'prompt-bar' && e.enabled && (e.icon === 'gear-settings' || /settings|param|tune|modèle|model/i.test(e.label))
+      );
+      return gear ? { action: 'click', ref: gear.ref, reason: 'Réglages modèle & format' } : { action: 'none', ref: '', reason: 'Aucun bouton réglages' };
+    }
+
+    if (goal === 'pick_model') {
+      const re = state.model === 'Nano Banana 2' ? /nano\s*banana\s*2|banana\s*2/i : /nano\s*banana\s*pro|banana\s*pro/i;
+      const opt = els.find((e) => (e.zone === 'popup-menu' || e.zone === 'prompt-bar') && e.enabled && re.test(e.label));
+      return opt ? { action: 'click', ref: opt.ref, reason: `Modèle ${state.model}` } : { action: 'none', ref: '', reason: 'Modèle déjà sélectionné' };
+    }
+
+    if (goal === 'pick_ratio') {
+      const re = state.aspectRatio === '9:16' ? /9\s*:\s*16|portrait|vertical/i : /16\s*:\s*9|paysage|landscape|horizontal/i;
+      const opt = els.find((e) => (e.zone === 'popup-menu' || e.zone === 'prompt-bar') && e.enabled && re.test(e.label));
+      return opt ? { action: 'click', ref: opt.ref, reason: `Format ${state.aspectRatio}` } : { action: 'none', ref: '', reason: 'Format déjà sélectionné' };
+    }
+
+    if (goal === 'click_generate') {
+      const barBtns = els.filter((e) => e.zone === 'prompt-bar' && e.role !== 'textbox' && !isDanger(e));
+      const rightmost = [...barBtns].sort((a, b) => b.rightEdge - a.rightEdge);
+      if (rightmost[0]?.icon === 'square-stop' || snapshot.statusTexts.some((t) => /génération|generating|\d+\s*%/i.test(t))) {
+        return { action: 'wait', ref: '', reason: 'Génération déjà en cours sur Flow' };
+      }
+      const explicit = rightmost.find((e) => e.enabled && e.icon === 'arrow-submit');
+      if (explicit) {
+        updateReadInfo(`Lecture locale (${els.length} él.) : bouton d’envoi identifié`);
+        return { action: 'click', ref: explicit.ref, reason: 'Clic bouton Générer' };
+      }
+      const circle = rightmost.find(
+        (e) =>
+          e.enabled &&
+          e.role !== 'switch' &&
+          e.icon !== 'gear-settings' &&
+          e.icon !== 'spark-toggle' &&
+          e.icon !== 'plus-add' &&
+          e.icon !== 'square-stop' &&
+          e.width >= 24 &&
+          e.width <= 62 &&
+          e.height >= 24 &&
+          e.height <= 62
+      );
+      if (circle) {
+        updateReadInfo(`Lecture locale (${els.length} él.) : bouton rond de la barre prompt`);
+        return { action: 'click', ref: circle.ref, reason: 'Clic bouton rond Générer' };
+      }
+      return { action: 'none', ref: '', reason: 'Bouton Générer introuvable' };
+    }
+
+    return { action: 'none', ref: '', reason: '' };
   }
 
   function setPromptValue(node, text) {
@@ -603,102 +822,10 @@
     node.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  // Locate Flow's generate/send/arrow button robustly (explicit labels, Material icons, OR bottom-right button in prompt box!)
-  function findGenerateButton(promptInput) {
-    const EXCLUDE_RE = /close|fermer|cancel|annuler|delete|supprimer|remove|add\s*media|ajouter|upload|importer|attach|joindre|settings|param|menu|more|plus|help|aide|share|partager|download|télécharger|aspect|ratio|model|modèle|crop|tune|filter/i;
-    const SUBMIT_RE = /arrow_forward|arrow_upward|north_east|send|submit|soumettre|envoyer|generate|générer|create|créer|lancer|auto_awesome|spark|run\b/i;
-
-    const describe = (b) =>
-      `${b.textContent || ''} ${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''} ${b.getAttribute('data-testid') || ''} ${b.type || ''}`.trim();
-
-    const inputRect = promptInput ? promptInput.getBoundingClientRect() : null;
-
-    // 1. Climb from promptInput to its local composer box (closest form or parent holding multiple buttons)
-    const containers = [];
-    if (promptInput) {
-      const form = promptInput.closest('form');
-      if (form) containers.push(form);
-      let node = promptInput.parentElement;
-      for (let depth = 0; depth < 6 && node && node !== document.body; depth++) {
-        containers.push(node);
-        node = node.parentElement;
-      }
-    }
-
-    // Score buttons inside composer containers first
-    for (const box of containers) {
-      const btns = Array.from(box.querySelectorAll('button, [role="button"]')).filter(
-        (b) => isEnabledButton(b) && !isInsideHud(b) && b !== promptInput
-      );
-      if (!btns.length) continue;
-
-      const explicit = btns.find((b) => {
-        const d = describe(b);
-        return SUBMIT_RE.test(d) && !EXCLUDE_RE.test(d);
-      });
-      if (explicit) return explicit;
-
-      // Also match Flow's icon-only circular submit button (type=submit OR has SVG/icon on the RIGHT side of the prompt bar!)
-      const submitType = btns.find((b) => b.getAttribute('type') === 'submit');
-      if (submitType) return submitType;
-
-      if (inputRect) {
-        const iconCandidates = btns.filter((b) => {
-          const d = describe(b);
-          if (EXCLUDE_RE.test(d)) return false;
-          const r = b.getBoundingClientRect();
-          const hasIcon = Boolean(b.querySelector('svg, i, span[class*="icon"], mat-icon'));
-          const nearBottomRight =
-            r.left >= inputRect.left + inputRect.width * 0.45 &&
-            r.bottom >= inputRect.top - 24 &&
-            r.top <= inputRect.bottom + 80;
-          return (hasIcon || b.textContent.trim().length <= 12) && nearBottomRight;
-        });
-        if (iconCandidates.length) {
-          // Pick the rightmost button (classic Flow send arrow button position!)
-          return iconCandidates.sort(
-            (a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right
-          )[0];
-        }
-      }
-    }
-
-    // 2. Fallback: global enabled button matching explicit submit keywords/icons
-    const globalBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(
-      (b) => isEnabledButton(b) && !isInsideHud(b)
-    );
-    const globalExplicit = globalBtns.find((b) => {
-      const d = describe(b);
-      return SUBMIT_RE.test(d) && !EXCLUDE_RE.test(d);
-    });
-    if (globalExplicit) return globalExplicit;
-
-    return null;
-  }
-
-  async function waitForGenerateButton(promptInput, timeoutMs = 4000) {
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      const btn = findGenerateButton(promptInput);
-      if (btn) return btn;
-      await sleep(220);
-    }
-    return null;
-  }
-
-  function pressEnterCombo(inputNode, withCtrl = false) {
+  function pressEnter(inputNode) {
     if (!inputNode) return;
     inputNode.focus();
-    const init = {
-      key: 'Enter',
-      code: 'Enter',
-      keyCode: 13,
-      which: 13,
-      ctrlKey: withCtrl,
-      metaKey: withCtrl,
-      bubbles: true,
-      cancelable: true,
-    };
+    const init = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
     inputNode.dispatchEvent(new KeyboardEvent('keydown', init));
     inputNode.dispatchEvent(new KeyboardEvent('keypress', init));
     inputNode.dispatchEvent(new KeyboardEvent('keyup', init));
@@ -715,11 +842,8 @@
     } catch {
       const src = img.currentSrc || img.src;
       if (!src) return null;
-      return new Promise((resolve) => {
-        safeSend({ type: 'FETCH_IMAGE_DATAURL', url: src }, (res) => {
-          resolve(res?.ok ? res.dataUrl : null);
-        });
-      });
+      const res = await sendAsync({ type: 'FETCH_IMAGE_DATAURL', url: src });
+      return res?.ok ? res.dataUrl : null;
     }
   }
 
@@ -834,51 +958,101 @@
     try {
       snapshotExistingImages();
       busySceneId = item.sceneId;
-
       navigator.clipboard.writeText(item.prompt).catch(() => {});
-      updateStatus(`Recherche du champ prompt — Scène ${item.index + 1}…`);
 
-      const input = await ensurePromptInput(15000);
-      if (!input) {
-        updateStatus('Ouvrez un projet Flow puis cliquez « Coller & générer ». (Prompt copié)');
+      // STEP 1: Read page and open project if needed
+      updateStatus(`Lecture complète de Google Flow (scène ${item.index + 1})…`);
+      let snap = readFlowPageSnapshot();
+      updateReadInfo(`${snap.elements.length} contrôle(s) lu(s) sur la page`);
+
+      if (!snap.hasPromptInput) {
+        const dOpen = await decideAction('ensure_prompt_open', snap, currentState);
+        if (dOpen.action === 'click' && snap.refMap.get(dOpen.ref)) {
+          await humanClick(snap.refMap.get(dOpen.ref), dOpen.reason || 'Nouveau projet Flow');
+          await sleep(1600);
+          snap = readFlowPageSnapshot();
+        }
+      }
+
+      if (!snap.hasPromptInput) {
+        updateStatus('Ouvrez un projet Flow puis cliquez « Analyser & générer ».');
         return;
       }
 
-      updateStatus(`Réglage ${currentState.model} · ${currentState.aspectRatio}…`);
-      await selectModelAndAspect(currentState.model, currentState.aspectRatio);
+      // STEP 2: Check if Flow is currently busy generating
+      if (snap.statusTexts.some((t) => /génération|generating|\d+\s*%/i.test(t))) {
+        updateStatus('Génération déjà en cours sur Flow — patientez…');
+        return;
+      }
 
-      const activeInput = findPromptInput() || input;
-      await humanClick(activeInput, `Collage scène ${item.index + 1}…`);
-      setPromptValue(activeInput, item.prompt);
-      await sleep(360);
-
-      updateStatus(`Recherche du bouton Générer sur Flow…`);
-      const genBtn = await waitForGenerateButton(activeInput, 4000);
-      if (genBtn) {
-        await humanClick(genBtn, `Lancement scène ${item.index + 1} !`);
-        await sleep(550);
-
-        // Verify prompt box cleared or button became busy; if still filled, try Enter once too
-        const stillText = getPromptText(activeInput).trim();
-        if (stillText && stillText === item.prompt.trim()) {
-          pressEnterCombo(activeInput, false);
-          await sleep(260);
-          pressEnterCombo(activeInput, true);
+      // STEP 3: Optional model & ratio configuration inside prompt bar / popup menu ONLY
+      const dSettings = await decideAction('open_settings', snap, currentState);
+      if (dSettings.action === 'click' && snap.refMap.get(dSettings.ref)) {
+        await humanClick(snap.refMap.get(dSettings.ref), dSettings.reason || 'Réglages Flow');
+        await sleep(350);
+        const menuSnap = readFlowPageSnapshot();
+        const dModel = await decideAction('pick_model', menuSnap, currentState);
+        if (dModel.action === 'click' && menuSnap.refMap.get(dModel.ref)) {
+          await humanClick(menuSnap.refMap.get(dModel.ref), dModel.reason || currentState.model);
+          await sleep(250);
         }
-        updateStatus(`Génération lancée — Scène ${item.index + 1}… en attente de l’image.`);
+        const ratioSnap = readFlowPageSnapshot();
+        const dRatio = await decideAction('pick_ratio', ratioSnap, currentState);
+        if (dRatio.action === 'click' && ratioSnap.refMap.get(dRatio.ref)) {
+          await humanClick(ratioSnap.refMap.get(dRatio.ref), dRatio.reason || currentState.aspectRatio);
+          await sleep(220);
+        }
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+        await sleep(240);
+      }
+
+      // STEP 4: Re-read page, focus prompt box, paste prompt
+      snap = readFlowPageSnapshot();
+      const dFocus = await decideAction('focus_prompt', snap, currentState);
+      const inputEl = (dFocus.ref && snap.refMap.get(dFocus.ref)) || findPromptInput();
+      if (!inputEl) {
+        updateStatus('Champ prompt introuvable sur la page Flow.');
+        return;
+      }
+
+      await humanClick(inputEl, dFocus.reason || `Saisie scène ${item.index + 1}`);
+      setPromptValue(inputEl, item.prompt);
+      await sleep(450);
+
+      // STEP 5: Re-read page AFTER pasting so AI sees the newly enabled exact Generate button!
+      updateStatus('Relecture de la page pour cibler le bouton Générer…');
+      snap = readFlowPageSnapshot();
+      const dGen = await decideAction('click_generate', snap, currentState);
+
+      if (dGen.action === 'wait') {
+        updateStatus(dGen.reason || 'Génération déjà en cours sur Flow…');
+        return;
+      }
+
+      const genEl = dGen.action === 'click' && dGen.ref ? snap.refMap.get(dGen.ref) : null;
+      if (genEl) {
+        await humanClick(genEl, dGen.reason || `Génération scène ${item.index + 1}`);
+        await sleep(750);
+
+        // Verify by re-reading page if generation started
+        const afterSnap = readFlowPageSnapshot();
+        const started =
+          afterSnap.statusTexts.some((t) => /génération|generating|\d+\s*%/i.test(t)) ||
+          afterSnap.elements.some((e) => e.zone === 'prompt-bar' && e.icon === 'square-stop');
+
+        if (!started) {
+          pressEnter(inputEl);
+          updateStatus(`Clic + Entrée envoyés — vérifiez la scène ${item.index + 1} sur Flow.`);
+        } else {
+          updateStatus(`Génération confirmée — Scène ${item.index + 1} en cours ✓`);
+        }
       } else {
-        pressEnterCombo(activeInput, false);
-        await sleep(250);
-        pressEnterCombo(activeInput, true);
-        const form = activeInput.closest('form');
-        if (form && typeof form.requestSubmit === 'function') {
-          try { form.requestSubmit(); } catch { /* ignore */ }
-        }
-        updateStatus(`Prompt collé & Entrée envoyée — vérifiez la génération dans Flow.`);
+        pressEnter(inputEl);
+        updateStatus('Prompt collé & Entrée envoyée — vérifiez la barre de prompt Flow.');
       }
     } finally {
       runningNow = false;
-      scheduleHideCursor(3000);
+      scheduleHideCursor(2600);
     }
   }
 
@@ -925,12 +1099,13 @@
       watchForNewImages();
       safeSend({ type: 'GET_STATE' }, (state) => {
         if (state) renderState(state);
+        const snap = readFlowPageSnapshot();
+        updateReadInfo(`${snap.elements.length} contrôle(s) lu(s) · prêt`);
         if (state?.running && state?.items?.length) {
           setTimeout(() => runCurrentScene(false), 1000);
         }
       });
 
-      // Keep polling local desktop server every 2.5s so Duo Cut knows this Flow tab is ALREADY open (no duplicate tab!)
       setInterval(pollDesktopQueue, 2500);
     } catch (err) {
       console.error('[DuoCut Flow]', err);

@@ -36,6 +36,15 @@ export const FlowImages: React.FC = () => {
 
   const [extConnected, setExtConnected] = useState(false);
   const [localExtAlive, setLocalExtAlive] = useState(false);
+  const [flowTabOpen, setFlowTabOpen] = useState(false);
+  const [aiReaderReady, setAiReaderReady] = useState(false);
+  const [reuseOpenTab, setReuseOpenTab] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("duocut-flow-reuse-tab") !== "false";
+    } catch {
+      return true;
+    }
+  });
   const [model, setModel] = useState<FlowModel>("Nano Banana Pro");
   const [autoPickFirst, setAutoPickFirst] = useState(false);
   const [autoDownload, setAutoDownload] = useState(false);
@@ -157,16 +166,24 @@ export const FlowImages: React.FC = () => {
     }, 2000);
     cleanups.push(() => window.clearInterval(pollId));
 
-    const statusId = window.setInterval(async () => {
+    const fetchStatus = async () => {
       try {
         const res = await fetch("/api/flow/status");
         if (!res.ok) return;
-        const data = (await res.json()) as { extensionAlive?: boolean };
+        const data = (await res.json()) as {
+          extensionAlive?: boolean;
+          flowTabOpen?: boolean;
+          geminiReady?: boolean;
+        };
         setLocalExtAlive(Boolean(data.extensionAlive));
+        setFlowTabOpen(Boolean(data.flowTabOpen));
+        setAiReaderReady(Boolean(data.geminiReady));
       } catch {
         // ignore offline/static mode
       }
-    }, 3000);
+    };
+    fetchStatus();
+    const statusId = window.setInterval(fetchStatus, 2500);
     cleanups.push(() => window.clearInterval(statusId));
 
     return () => {
@@ -229,7 +246,7 @@ export const FlowImages: React.FC = () => {
 
     // Push queue to local server so the Brave extension grabs it automatically even when running from the Windows Electron app!
     let pushedToLocalServer = false;
-    let flowTabAlreadyOpen = localExtAlive;
+    let isTabAlreadyOpen = flowTabOpen || localExtAlive;
     try {
       const res = await fetch("/api/flow/queue", {
         method: "POST",
@@ -238,9 +255,17 @@ export const FlowImages: React.FC = () => {
       });
       if (res.ok) {
         pushedToLocalServer = true;
-        const d = (await res.json().catch(() => ({}))) as { extensionAlive?: boolean };
+        const d = (await res.json().catch(() => ({}))) as {
+          extensionAlive?: boolean;
+          flowTabOpen?: boolean;
+        };
+        if (typeof d.flowTabOpen === "boolean") {
+          setFlowTabOpen(d.flowTabOpen);
+          isTabAlreadyOpen = d.flowTabOpen || Boolean(d.extensionAlive);
+        } else if (typeof d.extensionAlive === "boolean") {
+          isTabAlreadyOpen = d.extensionAlive;
+        }
         if (typeof d.extensionAlive === "boolean") {
-          flowTabAlreadyOpen = d.extensionAlive;
           setLocalExtAlive(d.extensionAlive);
         }
       }
@@ -255,15 +280,19 @@ export const FlowImages: React.FC = () => {
       );
       setQueueStatus(`${queueItems.length} scène(s) envoyées vers l'onglet Flow (${model} · ${project.aspectRatio})`);
       showToast(`File de ${queueItems.length} scène(s) envoyée vers Google Flow !`);
-    } else if (pushedToLocalServer && flowTabAlreadyOpen) {
-      // Reuse already-open Google Flow tab in Brave — do NOT open a duplicate tab!
-      setQueueStatus(`${queueItems.length} scène(s) envoyées à l'onglet Google Flow déjà ouvert ✓`);
-      showToast(`Envoyé à votre onglet Google Flow déjà ouvert (${queueItems.length} scène(s)) !`);
+    } else if (pushedToLocalServer && (isTabAlreadyOpen || reuseOpenTab)) {
+      // Never open a duplicate tab in Brave when reusing the existing Flow tab!
+      setQueueStatus(
+        isTabAlreadyOpen
+          ? `${queueItems.length} scène(s) envoyées à votre onglet Google Flow déjà ouvert ✓`
+          : `File prête (${queueItems.length} scène(s)) dans votre onglet Flow ouvert — si aucun onglet Flow n'est ouvert, cliquez « Ouvrir Google Flow seul » ci-dessous.`
+      );
+      showToast(`File envoyée à votre onglet Google Flow (${queueItems.length} scène(s)) !`);
     } else {
       if (bridge?.openFlow) bridge.openFlow();
       else window.open(FLOW_URL, "duocut_google_flow");
       if (pushedToLocalServer) {
-        setQueueStatus(`File prête (${queueItems.length} scènes). Dès que Flow s'ouvre dans Brave, l'IA prend le contrôle.`);
+        setQueueStatus(`File prête (${queueItems.length} scènes). Dès que Flow s'ouvre dans Brave, l'IA lit la page et démarre.`);
         showToast("Google Flow ouvert — l'extension Brave démarre automatiquement !");
       } else {
         setShowGuide(true);
@@ -291,18 +320,22 @@ export const FlowImages: React.FC = () => {
       {/* Connection status */}
       <div
         className={`rounded-lg px-2.5 py-2 border flex items-center justify-between gap-2 ${
-          extConnected || localExtAlive
+          extConnected || flowTabOpen || localExtAlive
             ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-200"
             : "bg-[#181822] border-[#2C2C38] text-[#C4C4CE]"
         }`}
       >
         <span className="flex items-center gap-1.5 text-[11px] font-medium truncate">
-          {extConnected || localExtAlive ? (
+          {extConnected || flowTabOpen || localExtAlive ? (
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           ) : (
             <ImagePlus className="w-3.5 h-3.5 text-[#A78BFA] shrink-0" />
           )}
-          {extConnected || localExtAlive ? "Onglet Flow connecté" : "Extension Brave non détectée"}
+          {extConnected || flowTabOpen
+            ? `Onglet Flow connecté${aiReaderReady ? " · IA active" : ""}`
+            : localExtAlive
+              ? "Extension Brave prête"
+              : "Extension Brave non détectée"}
         </span>
         <button
           type="button"
@@ -378,6 +411,22 @@ export const FlowImages: React.FC = () => {
             className="accent-[#7C5CFF]"
           />
           Télécharger aussi chaque image
+        </label>
+        <label className="flex items-center gap-2 text-[11px] text-[#D4D4D8] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={reuseOpenTab}
+            onChange={(e) => {
+              setReuseOpenTab(e.target.checked);
+              try {
+                localStorage.setItem("duocut-flow-reuse-tab", String(e.target.checked));
+              } catch {
+                // ignore
+              }
+            }}
+            className="accent-[#7C5CFF]"
+          />
+          Réutiliser l&apos;onglet Flow ouvert (ne pas dupliquer)
         </label>
       </div>
 

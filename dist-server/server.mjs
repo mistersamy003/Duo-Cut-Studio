@@ -262,8 +262,13 @@ async function geminiSpeech(body, res) {
 var pendingFlowQueue = null;
 var pendingFlowImages = [];
 var lastFlowExtensionPingAt = 0;
+var lastFlowTabOpen = false;
+var lastFlowTabUrl = "";
 function isFlowExtensionAlive() {
-  return Date.now() - lastFlowExtensionPingAt < 1e4;
+  return Date.now() - lastFlowExtensionPingAt < 18e4;
+}
+function isFlowTabConnected() {
+  return isFlowExtensionAlive() && lastFlowTabOpen;
 }
 function setFlowCors(req, res) {
   const origin = String(req.headers.origin || "");
@@ -303,12 +308,21 @@ app.post("/api/flow/queue", (req, res) => {
   res.json({
     ok: true,
     queueId: pendingFlowQueue.queueId,
-    extensionAlive: isFlowExtensionAlive()
+    extensionAlive: isFlowTabConnected() || isFlowExtensionAlive(),
+    flowTabOpen: isFlowTabConnected()
   });
 });
 app.get("/api/flow/queue", (req, res) => {
   if (setFlowCors(req, res)) return;
   lastFlowExtensionPingAt = Date.now();
+  if (req.query.flowTabOpen === "1" || req.query.flowTabOpen === "true") {
+    lastFlowTabOpen = true;
+  } else if (req.query.flowTabOpen === "0" || req.query.flowTabOpen === "false") {
+    lastFlowTabOpen = false;
+  }
+  if (typeof req.query.flowUrl === "string") {
+    lastFlowTabUrl = req.query.flowUrl.slice(0, 200);
+  }
   res.json(pendingFlowQueue || { items: [] });
 });
 app.options("/api/flow/status", (req, res) => {
@@ -318,8 +332,89 @@ app.get("/api/flow/status", (req, res) => {
   if (setFlowCors(req, res)) return;
   res.json({
     extensionAlive: isFlowExtensionAlive(),
+    flowTabOpen: isFlowTabConnected(),
+    flowUrl: lastFlowTabUrl,
+    geminiReady: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0),
     lastPingAgoMs: lastFlowExtensionPingAt ? Date.now() - lastFlowExtensionPingAt : null
   });
+});
+app.options("/api/flow/decide", (req, res) => {
+  setFlowCors(req, res);
+});
+app.post("/api/flow/decide", async (req, res) => {
+  if (setFlowCors(req, res)) return;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const { goal, model, aspectRatio, snapshot } = req.body || {};
+  if (!apiKey || !snapshot || !Array.isArray(snapshot.elements)) {
+    res.json({ ok: false, source: "fallback", action: "none", ref: "", reason: "Analyse locale" });
+    return;
+  }
+  try {
+    const compactElements = snapshot.elements.slice(0, 85).map((e) => ({
+      ref: String(e.ref || ""),
+      zone: String(e.zone || "main"),
+      role: String(e.role || ""),
+      label: String(e.label || "").slice(0, 90),
+      icon: String(e.icon || "").slice(0, 40),
+      enabled: Boolean(e.enabled),
+      checked: e.checked ?? null,
+      val: String(e.valuePreview || "").slice(0, 50)
+    }));
+    const schema = {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["click", "wait", "press_escape", "done", "none"] },
+        ref: { type: "string", description: "Identifiant exact el_N depuis la liste fournie, ou vide" },
+        reason: { type: "string", description: "Courte explication en fran\xE7ais (max 65 caract\xE8res)" }
+      },
+      required: ["action", "ref", "reason"]
+    };
+    const goalInstructions = {
+      ensure_prompt_open: "Trouve un bouton pour ouvrir/cr\xE9er un projet Flow afin d'afficher la zone de saisie du prompt. Si un champ prompt (textbox/textarea) existe d\xE9j\xE0 dans la page, r\xE9ponds action='done'. NE CLIQUE JAMAIS sur 'Cr\xE9er une collection' ni dans la barre lat\xE9rale 'Biblioth\xE8que' ou 'Outils'.",
+      open_settings: `On veut configurer le mod\xE8le "${model}" et le format "${aspectRatio}". Si ces options sont d\xE9j\xE0 visibles dans un popup-menu, r\xE9ponds action='done'. Sinon trouve le bouton de r\xE9glages/mod\xE8le/format \xE0 l'int\xE9rieur de zone='prompt-bar' (ex: engrenage/settings/tune/mod\xE8le). NE CLIQUE PAS dans 'top-header' ni 'sidebar'.`,
+      pick_model: `Choisis l'option correspondant \xE0 "${model}" (Nano Banana Pro ou Nano Banana 2) dans popup-menu ou prompt-bar. Si introuvable ou d\xE9j\xE0 coch\xE9e/s\xE9lectionn\xE9e, r\xE9ponds action='none'.`,
+      pick_ratio: `Choisis le format "${aspectRatio}" (${aspectRatio === "9:16" ? "portrait/vertical" : "paysage/landscape/horizontal"}) dans popup-menu ou prompt-bar. Si introuvable ou d\xE9j\xE0 coch\xE9/s\xE9lectionn\xE9, r\xE9ponds action='none'.`,
+      focus_prompt: "Trouve le champ de saisie principal du prompt dans zone='prompt-bar' (ou le plus grand textbox/contenteditable visible, ex: placeholder 'Et ensuite ?' / 'What next?' / 'Describe').",
+      click_generate: "Trouve le bouton exact pour LANCER LA G\xC9N\xC9RATION d'image dans zone='prompt-bar' (en g\xE9n\xE9ral le bouton d'envoi circulaire/fl\xE8che tout \xE0 droite de la barre de prompt). R\xC8GLES ABSOLUES : 1) Si le bouton de lancement affiche une ic\xF4ne 'square-stop' ou si statusTexts indique 'G\xE9n\xE9ration en cours' / '%', r\xE9ponds action='wait'. 2) NE CLIQUE JAMAIS sur un bouton de zone='sidebar' ou zone='top-header' (ex: 'Biblioth\xE8que +', 'Cr\xE9er une collection', 'Outils +'). 3) NE CLIQUE JAMAIS sur le switch 'spark-toggle', l'engrenage 'gear-settings', ni le bouton '+' d'ajout de m\xE9dia."
+    };
+    const sys = [
+      "Tu es l'agent IA qui pilote Google Flow dans Brave en lisant la liste exacte des \xE9l\xE9ments visibles de la page.",
+      "R\xE9ponds UNIQUEMENT en JSON conforme au sch\xE9ma demand\xE9.",
+      "Utilise uniquement un `ref` qui existe mot pour mot dans `elements`.",
+      "Si une option n'est pas clairement identifi\xE9e, pr\xE9f\xE8re `action='none'` ou `action='wait'` plut\xF4t que de cliquer au hasard."
+    ].join("\n");
+    const promptText = JSON.stringify({
+      goal,
+      instruction: goalInstructions[String(goal)] || String(goal),
+      url: String(snapshot.url || ""),
+      statusTexts: Array.isArray(snapshot.statusTexts) ? snapshot.statusTexts.slice(0, 8) : [],
+      elements: compactElements
+    });
+    const interaction = await ai().interactions.create({
+      model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+      input: promptText,
+      system_instruction: sys,
+      store: false,
+      generation_config: { thinking_level: "low" },
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema
+      }
+    });
+    const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
+    const validRef = typeof parsed.ref === "string" && compactElements.some((e) => e.ref === parsed.ref) ? parsed.ref : "";
+    res.json({
+      ok: true,
+      source: "gemini",
+      action: String(parsed.action || "none"),
+      ref: validRef,
+      reason: String(parsed.reason || "").slice(0, 80)
+    });
+  } catch (err) {
+    console.error("[/api/flow/decide]", err instanceof Error ? err.message : err);
+    res.json({ ok: false, source: "fallback", action: "none", ref: "", reason: "Analyse locale" });
+  }
 });
 app.options("/api/flow/image", (req, res) => {
   setFlowCors(req, res);
