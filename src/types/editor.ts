@@ -22,6 +22,7 @@ export type EditorTool = "select" | "razor";
 
 export type LeftPanelTab =
   | "keys"
+  | "flow"
   | "ai"
   | "media"
   | "subtitles"

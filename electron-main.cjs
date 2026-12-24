@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } = require('electron');
 const net = require('net');
 const path = require('path');
 const { pathToFileURL } = require('url');
@@ -31,6 +31,53 @@ async function waitForServer(url) {
   throw new Error('Le serveur local ne répond pas.');
 }
 
+// Surveille le dossier Téléchargements tant que l'onglet Images est ouvert
+function setupDownloads(win) {
+  const fs = require('fs');
+  let watcher = null;
+  ipcMain.handle('flow:open', () => shell.openExternal('https://labs.google/fx/tools/flow'));
+  ipcMain.handle('downloads:watch', (_e, on) => {
+    watcher?.close();
+    watcher = null;
+    if (!on) return;
+    const dir = app.getPath('downloads');
+    const since = Date.now();
+    const seen = new Set();
+    watcher = fs.watch(dir, (_type, name) => {
+      if (!name || seen.has(name) || !/\.(png|jpe?g|webp)$/i.test(name)) return;
+      seen.add(name);
+      setTimeout(() => {
+        try {
+          const file = path.join(dir, name);
+          const info = fs.statSync(file);
+          // Ignore les anciens fichiers simplement renommés ou modifiés
+          if (info.birthtimeMs < since || !info.size) return seen.delete(name);
+          const ext = path.extname(name).slice(1).toLowerCase().replace('jpg', 'jpeg');
+          win.webContents.send('downloads:image', `data:image/${ext};base64,${fs.readFileSync(file, 'base64')}`);
+        } catch {
+          seen.delete(name);
+        }
+      }, 1500);
+    });
+  });
+}
+
+// Bouton « Mise à jour » : vérifie au démarrage puis toutes les heures
+function setupUpdates(win) {
+  const { autoUpdater } = require('electron-updater');
+  autoUpdater.autoDownload = false;
+  const send = (status, value) => win.webContents.send('update', { status, value });
+  let version = '';
+  autoUpdater.on('update-available', (info) => send('available', (version = info.version)));
+  autoUpdater.on('download-progress', (p) => send('progress', Math.round(p.percent)));
+  autoUpdater.on('update-downloaded', () => autoUpdater.quitAndInstall(true, true));
+  autoUpdater.on('error', () => version && send('error'));
+  ipcMain.handle('update:start', () => autoUpdater.downloadUpdate().catch(() => {}));
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  check();
+  setInterval(check, 3600000);
+}
+
 async function startApp() {
   const port = await findFreePort(3000);
   process.env.NODE_ENV = 'production';
@@ -60,10 +107,8 @@ async function startApp() {
   });
   await mainWindow.loadURL(url);
 
-  if (app.isPackaged) {
-    const { autoUpdater } = require('electron-updater');
-    autoUpdater.checkForUpdatesAndNotify().catch(() => {});
-  }
+  setupDownloads(mainWindow);
+  if (app.isPackaged) setupUpdates(mainWindow);
 }
 
 // Une seule instance : un second lancement ramène la fenêtre existante

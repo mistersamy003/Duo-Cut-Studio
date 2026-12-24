@@ -61,6 +61,7 @@ export const AssistantChat: React.FC = () => {
     setPlan(null);
     const say = (text: string) => setMessages((m) => [...m, { role: "assistant", text }]);
     (window as any).duocut.keepAwake(true);
+    (window as any).duocutBusy = true;
     try {
       await runPlan(plan, control.current, (x, y) => setCursor({ x, y }), (t) => { setStep(t); say(t); }, () => setExportedVideoBlob(null));
       say("Terminé.");
@@ -68,6 +69,7 @@ export const AssistantChat: React.FC = () => {
       say((err as Error).message);
     }
     (window as any).duocut.keepAwake(false);
+    (window as any).duocutBusy = false;
     setRunning(false);
   };
 

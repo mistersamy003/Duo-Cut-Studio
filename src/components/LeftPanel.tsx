@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ApiKeys } from "./ApiKeys";
+import { FlowImages } from "./FlowImages";
 import { KeyRound } from "lucide-react";
 import {
   ArrowLeftRight,
@@ -122,10 +123,11 @@ const ALL_TABS: Array<{
   { id: "effects", label: "Effets visuels", shortLabel: "Effets", icon: Sparkles },
   { id: "filters", label: "Filtres couleur", shortLabel: "Filtres", icon: Palette },
   { id: "audio", label: "Audio & SFX", shortLabel: "Audio", icon: Music },
+  { id: "flow", label: "Images Google Flow", shortLabel: "Flow", icon: ImagePlus },
   { id: "keys", label: "Clés API", shortLabel: "Clés", icon: KeyRound },
 ];
 // Le coffre à clés n'existe que dans l'application Windows
-const TABS = ALL_TABS.filter((t) => t.id !== "keys" || (window as any).duocut);
+const TABS = ALL_TABS.filter((t) => (t.id !== "keys" && t.id !== "flow") || (window as any).duocut);
 
 export const LeftPanel: React.FC<{ onClose?: () => void }> = ({ onClose }) => {
   const {
@@ -399,6 +401,7 @@ export const LeftPanel: React.FC<{ onClose?: () => void }> = ({ onClose }) => {
 
           {/* TAB 2: BIBLIOTHÈQUE MÉDIAS & B-ROLL */}
           {leftTab === "keys" && <ApiKeys />}
+          {leftTab === "flow" && <FlowImages />}
           {leftTab === "media" && (
             <>
               <input

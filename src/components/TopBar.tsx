@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useEditor } from "../store/useEditorStore";
 import { formatRulerTime } from "../engine/canvasRenderer";
+import { UpdateButton } from "./UpdateButton";
 import { PWAInstallButton } from "./PWAInstallButton";
 
 interface TopBarProps {
@@ -106,6 +107,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Center: Primary AI Automation Action, Thumbnail & Resolution Switcher */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <UpdateButton />
         <button
           type="button"
           data-agent="open-auto" onClick={() => setAutoModalOpen(true)}
