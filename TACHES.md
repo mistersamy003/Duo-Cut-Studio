@@ -15,7 +15,11 @@ Chaque vidéo est liée à la Parole de Dieu (Louis Segond 1910, aucun verset in
 - [x] Clés API, chat, voix, curseur, pause et arrêt, séries, YouTube, images Flow, mise à jour
 - [x] v1.8.0 : bouton MAJ permanent, liste des tâches, choix multiples, contrôle visuel (12 premières scènes)
 
+- [x] v1.9.0 : voix Gemini TTS, onglet Paramètres, indicateur d’écoute, SEO et tags automatiques, design (skill apple-design), bouton MAJ
+
 ## À faire
+- [ ] Voix hors ligne open source (Piper) ; narration de toutes les scènes en un clic, par l’assistant aussi
+- [ ] Ressorts et gestes avec vélocité (design)
 - [ ] **YouTube** : ajouter `localhost` aux domaines autorisés Firebase. Si Google refuse ensuite la fenêtre Electron : OAuth « application de bureau » (PKCE) dans le navigateur
 - [ ] Contrôle audio : générer la voix off, mesurer durées et silences, ajuster les scènes, faire écouter à Gemini
 - [ ] Bruitages (`ADD_SFX`), pauses dans le récit, musique baissée sous la voix, sous-titres, filtres

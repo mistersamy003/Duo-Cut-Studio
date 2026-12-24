@@ -44,7 +44,7 @@ function formatDurationMMSS(sec: number): string {
 export const VoiceStudioTab: React.FC = () => {
   const { project, dispatch, activeScene, voiceAudioBufferRef, showToast } = useEditor();
 
-  const [provider, setProvider] = useState<TtsProviderId>("browser");
+  const [provider, setProvider] = useState<TtsProviderId>("gemini");
   const [profileId, setProfileId] = useState<string>(UNIFIED_VOICE_PROFILES[0].id);
   const [autoFallback, setAutoFallback] = useState(true);
   const [status, setStatus] = useState<ProviderStatus>({
@@ -59,6 +59,7 @@ export const VoiceStudioTab: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [generatedAudioUrl, setGeneratedAudioUrl] = useState<string | null>(null);
   const [generatedSourceLabel, setGeneratedSourceLabel] = useState<string | null>(null);
+  const [geminiVoice, setGeminiVoice] = useState("Charon");
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -125,8 +126,9 @@ export const VoiceStudioTab: React.FC = () => {
   const safeProjectSlug =
     project.projectName.toLowerCase().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "video";
 
-  const callServerTts = async (targetProvider: "elevenlabs" | "minimax", text: string) => {
+  const callServerTts = async (targetProvider: "gemini" | "elevenlabs" | "minimax", text: string) => {
     const voiceId =
+      targetProvider === "gemini" ? geminiVoice :
       targetProvider === "elevenlabs"
         ? activeProfile.elevenLabsVoiceId
         : activeProfile.minimaxVoiceId;
@@ -166,8 +168,8 @@ export const VoiceStudioTab: React.FC = () => {
 
     setGenerating(true);
     try {
-      const order: Array<"elevenlabs" | "minimax"> =
-        provider === "elevenlabs" ? ["elevenlabs", "minimax"] : ["minimax", "elevenlabs"];
+      const order: Array<"gemini" | "elevenlabs" | "minimax"> =
+        provider === "gemini" ? ["gemini"] : provider === "elevenlabs" ? ["elevenlabs", "minimax"] : ["minimax", "elevenlabs"];
       const attempts = autoFallback ? order : [provider];
 
       let lastErr = "";
@@ -178,10 +180,10 @@ export const VoiceStudioTab: React.FC = () => {
           const url = URL.createObjectURL(blob);
           setGeneratedAudioUrl(url);
           setGeneratedSourceLabel(
-            `${eng === "elevenlabs" ? "ElevenLabs" : "MiniMax Audio"} · ${activeProfile.label}`
+            `${eng === "gemini" ? "Gemini" : eng === "elevenlabs" ? "ElevenLabs" : "MiniMax Audio"} · ${activeProfile.label}`
           );
           showToast(
-            `Audio généré via ${eng === "elevenlabs" ? "ElevenLabs" : "MiniMax Audio"} !`
+            `Audio généré via ${eng === "gemini" ? "Gemini" : eng === "elevenlabs" ? "ElevenLabs" : "MiniMax Audio"} !`
           );
           setGenerating(false);
           return;
@@ -346,6 +348,7 @@ export const VoiceStudioTab: React.FC = () => {
         <div className="grid grid-cols-3 gap-1 bg-[#111115] border border-[#27272A] rounded-lg p-0.5">
           {(
             [
+              { id: "gemini", label: "Gemini (gratuit)", ok: (status as any).gemini },
               { id: "elevenlabs", label: "ElevenLabs", ok: status.elevenlabs },
               { id: "minimax", label: "MiniMax", ok: status.minimax },
               { id: "browser", label: "Gratuit", ok: true },
@@ -410,7 +413,15 @@ export const VoiceStudioTab: React.FC = () => {
       </div>
 
       {/* Fallback toggle */}
-      <label className="flex items-center justify-between text-[11px] text-[#D4D4D8] cursor-pointer">
+      {provider === "gemini" && (
+          <select aria-label="Voix Gemini" value={geminiVoice} onChange={(e) => setGeminiVoice(e.target.value)}
+            className="w-full rounded-lg bg-[#131317] border border-[#27272A] p-2 text-xs text-white">
+            {[["Charon", "posée, informative"], ["Kore", "ferme"], ["Aoede", "légère"], ["Sulafat", "chaleureuse"], ["Puck", "enjouée"], ["Gacrux", "mûre"]].map(([v, d]) => (
+              <option key={v} value={v}>{v} : {d}</option>
+            ))}
+          </select>
+        )}
+        <label className="flex items-center justify-between text-[11px] text-[#D4D4D8] cursor-pointer">
         <span>Bascule auto (ElevenLabs → MiniMax → Gratuit)</span>
         <input
           type="checkbox"

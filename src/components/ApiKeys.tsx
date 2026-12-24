@@ -32,7 +32,7 @@ export const ApiKeys: React.FC = () => {
 
   const btn = "px-2 py-1 rounded text-xs text-white disabled:opacity-40";
   return (
-        <div className="flex-1 overflow-y-auto p-3 space-y-3">
+        <div className="px-2 space-y-3">
           {FIELDS.map(([name, label]) => (
             <div key={name}>
               <div className="text-xs text-[#A1A1AA] mb-1">{label} {saved[name] || "(aucune)"}</div>

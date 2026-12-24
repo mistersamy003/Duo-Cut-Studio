@@ -1,6 +1,6 @@
 import type { BgMusicId } from "../types/editor";
 
-export type TtsProviderId = "browser" | "elevenlabs" | "minimax";
+export type TtsProviderId = "gemini" | "browser" | "elevenlabs" | "minimax";
 
 export interface UnifiedVoiceProfile {
   id: string;

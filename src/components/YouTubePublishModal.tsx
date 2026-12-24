@@ -150,6 +150,15 @@ export const YouTubePublishModal: React.FC = () => {
     }
   }, [youtubeModalOpen, token, channel, loadingChannel]);
 
+  // SEO et tags générés automatiquement pour chaque nouveau script
+  const seoDone = React.useRef("");
+  React.useEffect(() => {
+    const script = project.scenes.map((s) => s.narration).join(" ");
+    if (!youtubeModalOpen || seoDone.current === script) return;
+    seoDone.current = script;
+    handleGenerateSeo();
+  }, [youtubeModalOpen, project.scenes]);
+
   if (!youtubeModalOpen) return null;
 
   const parsedTags = tagsInput
@@ -439,7 +448,7 @@ export const YouTubePublishModal: React.FC = () => {
                 <h3 className="text-xs font-bold text-white">Métadonnées & SEO YouTube</h3>
                 <button
                   type="button"
-                  onClick={handleGenerateSeo}
+                  data-agent="seo" onClick={handleGenerateSeo}
                   disabled={generatingSeo}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-gradient-to-r from-[#7C5CFF] to-[#3B82F6] text-white text-xs font-semibold hover:brightness-110 disabled:opacity-60"
                 >

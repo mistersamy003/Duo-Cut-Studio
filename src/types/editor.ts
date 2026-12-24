@@ -21,7 +21,7 @@ export type SubtitlePresetId = "hormozi" | "karaoke" | "cinema" | "neon" | "mini
 export type EditorTool = "select" | "razor";
 
 export type LeftPanelTab =
-  | "keys"
+  | "settings"
   | "flow"
   | "ai"
   | "media"

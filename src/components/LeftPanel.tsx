@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ApiKeys } from "./ApiKeys";
+import { Settings } from "./Settings";
 import { FlowImages } from "./FlowImages";
-import { KeyRound } from "lucide-react";
+import { Settings as SettingsIcon } from "lucide-react";
 import {
   ArrowLeftRight,
   Captions,
@@ -124,12 +124,14 @@ const ALL_TABS: Array<{
   { id: "filters", label: "Filtres couleur", shortLabel: "Filtres", icon: Palette },
   { id: "audio", label: "Audio & SFX", shortLabel: "Audio", icon: Music },
   { id: "flow", label: "Images Google Flow", shortLabel: "Flow", icon: ImagePlus },
-  { id: "keys", label: "Clés API", shortLabel: "Clés", icon: KeyRound },
+  { id: "settings", label: "Paramètres", shortLabel: "Réglages", icon: SettingsIcon },
 ];
 // Le coffre à clés n'existe que dans l'application Windows
-const TABS = ALL_TABS.filter((t) => (t.id !== "keys" && t.id !== "flow") || (window as any).duocut);
+const TABS = ALL_TABS.filter((t) => (t.id !== "settings" && t.id !== "flow") || (window as any).duocut);
 
 export const LeftPanel: React.FC<{ onClose?: () => void }> = ({ onClose }) => {
+  const [playing, setPlaying] = React.useState("");
+  const playTimer = React.useRef(0);
   const {
     project,
     leftTab,
@@ -400,7 +402,7 @@ export const LeftPanel: React.FC<{ onClose?: () => void }> = ({ onClose }) => {
           )}
 
           {/* TAB 2: BIBLIOTHÈQUE MÉDIAS & B-ROLL */}
-          {leftTab === "keys" && <ApiKeys />}
+          {leftTab === "settings" && <Settings />}
           {leftTab === "flow" && <FlowImages />}
           {leftTab === "media" && (
             <>
@@ -664,11 +666,21 @@ export const LeftPanel: React.FC<{ onClose?: () => void }> = ({ onClose }) => {
                     >
                       <button
                         type="button"
-                        onClick={() => audioEngine.playSfx(sfx.id, 0.75)}
+                        aria-pressed={playing === sfx.id}
+                        onClick={() => {
+                          audioEngine.playSfx(sfx.id, 0.75);
+                          setPlaying(sfx.id);
+                          window.clearTimeout(playTimer.current);
+                          playTimer.current = window.setTimeout(() => setPlaying(""), 1400);
+                        }}
                         className="flex items-center gap-2 min-w-0 flex-1 text-left group"
                         title="Pré-écouter"
                       >
-                        <Volume2 className="w-3.5 h-3.5 text-[#38BDF8] shrink-0 group-hover:scale-110 transition-transform" />
+                        {playing === sfx.id ? (
+                          <span className="eq shrink-0" aria-label="Écoute en cours"><i /><i /><i /></span>
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5 text-[#38BDF8] shrink-0 group-hover:scale-110 transition-transform" />
+                        )}
                         <div className="min-w-0">
                           <p className="text-xs font-medium text-white truncate">{sfx.name}</p>
                           <p className="text-[10px] text-[#9A9AA6] truncate">{sfx.description}</p>

@@ -84,8 +84,8 @@ export async function runPlan(
   next();
   if (plan.publish === "none") continue;
   await click("open-youtube", "J'ouvre YouTube (connectez votre chaîne si demandé)");
-  await type('[data-agent="title"]', topic.slice(0, 100), "J'écris le titre");
-  await type('[data-agent="desc"]', `${topic}\n\n#Bible #ParoleDeDieu #foi`, "J'écris la description");
+  await sleep(1500);
+  await point('[data-agent="seo"]', "Titre, description et tags générés selon le script", 90000);
   await click("v-" + plan.publish, "Je choisis la visibilité");
   if (plan.publish === "schedule") {
     const day = new Date(`${plan.date}T12:00:00`);

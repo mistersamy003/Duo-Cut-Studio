@@ -215,9 +215,46 @@ Produis un titre accrocheur YouTube, un résumé court, la liste des chapitres, 
 });
 
 // Check which optional voiceover providers are configured on the server
+// Voix naturelles Gemini : palier gratuit, avec quota
+async function geminiSpeech(body: any, res: express.Response) {
+  const key = process.env.GEMINI_API_KEY?.trim();
+  const text = String(body?.text || "").trim().slice(0, 1200);
+  if (!key || !text) {
+    res.status(503).json({ message: "Ajoutez votre clé Gemini dans Paramètres." });
+    return;
+  }
+  const upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent", {
+    method: "POST",
+    headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ text, speech_metadata: { style: "narrateur chaleureux et posé, pauses naturelles, en français" } }] }],
+      generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { voice: /^[A-Za-z]+$/.test(body.voiceId) ? body.voiceId : "Charon" } } },
+    }),
+  });
+  const data: any = await upstream.json();
+  const audio = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+  if (!audio?.data) {
+    console.error("[tts gemini]", data?.error?.message);
+    res.status(upstream.ok ? 502 : upstream.status).json({ message: upstream.status === 429 ? "Quota de voix Gemini atteint." : "Gemini n'a pas produit la voix." });
+    return;
+  }
+  let buffer = Buffer.from(audio.data, "base64");
+  if (buffer.toString("ascii", 0, 4) !== "RIFF") {
+    // PCM 16 bits 24 kHz mono : on ajoute l'en-tête WAV
+    const h = Buffer.alloc(44);
+    h.write("RIFF"); h.writeUInt32LE(36 + buffer.length, 4); h.write("WAVEfmt ", 8);
+    h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+    h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
+    h.write("data", 36); h.writeUInt32LE(buffer.length, 40);
+    buffer = Buffer.concat([h, buffer]);
+  }
+  res.json({ provider: "gemini", mimeType: "audio/wav", audioBase64: buffer.toString("base64") });
+}
+
 app.get("/api/tts/status", (_req, res) => {
   res.json({
     browser: true,
+    gemini: Boolean(process.env.GEMINI_API_KEY),
     elevenlabs: Boolean(process.env.ELEVENLABS_API_KEY && process.env.ELEVENLABS_API_KEY.trim().length > 0),
     minimax: Boolean(
       process.env.MINIMAX_API_KEY &&
@@ -231,6 +268,10 @@ app.get("/api/tts/status", (_req, res) => {
 // Server-side proxy for ElevenLabs and MiniMax Audio official APIs (keeps secrets on the server)
 app.post("/api/tts/generate", async (req, res) => {
   try {
+    if (req.body?.provider === "gemini") {
+      await geminiSpeech(req.body, res);
+      return;
+    }
     const provider = req.body?.provider === "minimax" ? "minimax" : "elevenlabs";
     const text = typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 1200) : "";
     const voiceId = typeof req.body?.voiceId === "string" ? req.body.voiceId.trim().slice(0, 80) : "";
@@ -605,7 +646,7 @@ app.post("/api/review", express.json(), async (req, res) => {
 
 app.post("/api/chat", express.json(), async (req, res) => {
   if (!process.env.GEMINI_API_KEY) {
-    res.status(503).json({ message: "Ajoutez d'abord votre clé Gemini dans l'onglet « Clés »." });
+    res.status(503).json({ message: "Ajoutez d'abord votre clé Gemini dans Paramètres." });
     return;
   }
   const history = (Array.isArray(req.body?.messages) ? req.body.messages : [])
@@ -630,7 +671,7 @@ app.post("/api/chat", express.json(), async (req, res) => {
     console.error("[/api/chat]", err?.message);
     res.status(quota ? 429 : 500).json({
       message: quota
-        ? "Quota Gemini atteint. Patientez ou remplacez la clé dans l'onglet « Clés »."
+        ? "Quota Gemini atteint. Patientez ou remplacez la clé dans Paramètres."
         : `Gemini n'a pas répondu (${err?.status || "réseau"}).`,
     });
   }
