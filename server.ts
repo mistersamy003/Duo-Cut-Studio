@@ -15,7 +15,8 @@ const VALID_MOTIONS = ["zoom-in", "zoom-out", "pan-left", "pan-right", "static"]
 const VALID_TRANSITIONS = ["crossfade", "zoom-burst", "whip-pan", "slide", "flash", "cut"] as const;
 const VALID_SFX = ["whoosh", "pop", "riser", "bass-drop", "click", "glitch", "cinematic-hit", "shutter", "none"] as const;
 
-const ai = new GoogleGenAI({
+// Recréé à chaque appel pour prendre en compte une clé ajoutée ou remplacée
+const ai = () => new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   httpOptions: { headers: { "User-Agent": "aistudio-build" } },
 });
@@ -109,8 +110,8 @@ Produis un titre accrocheur YouTube, un résumé court, la liste des chapitres, 
       required: ["title", "summary", "scenes"],
     };
 
-    const interaction = await ai.interactions.create({
-      model: "gemini-helium",
+    const interaction = await ai().interactions.create({
+      model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
       input: prompt,
       system_instruction: systemInstruction,
       store: false,
@@ -415,8 +416,8 @@ app.post("/api/generate-seo", async (req, res) => {
       required: ["titles", "description", "tags", "pinnedComment"],
     };
 
-    const interaction = await ai.interactions.create({
-      model: "gemini-helium",
+    const interaction = await ai().interactions.create({
+      model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
       store: false,
       generation_config: { thinking_level: "low" },
       system_instruction:
@@ -513,8 +514,8 @@ app.post("/api/generate-thumbnail-concept", async (req, res) => {
       ],
     };
 
-    const interaction = await ai.interactions.create({
-      model: "gemini-helium",
+    const interaction = await ai().interactions.create({
+      model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
       store: false,
       generation_config: { thinking_level: "low" },
       system_instruction:

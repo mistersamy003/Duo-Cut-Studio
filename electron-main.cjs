@@ -3,6 +3,8 @@ const net = require('net');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
+const { loadKeys, registerVault } = require('./vault.cjs');
+
 let mainWindow;
 
 // Renvoie le port demandé s'il est libre, sinon le suivant
@@ -37,6 +39,9 @@ async function startApp() {
   // Clés API facultatives : fichier .env dans le dossier de données de l'application
   process.env.DOTENV_CONFIG_PATH = path.join(app.getPath('userData'), '.env');
 
+  loadKeys();
+  registerVault();
+
   await import(pathToFileURL(path.join(__dirname, 'dist-server', 'server.mjs')).href);
   const url = `http://localhost:${port}`;
   await waitForServer(url);
@@ -46,7 +51,7 @@ async function startApp() {
     height: 900,
     title: 'Duo Cut Studio',
     autoHideMenuBar: true,
-    webPreferences: { nodeIntegration: false, contextIsolation: true },
+    webPreferences: { nodeIntegration: false, contextIsolation: true, preload: path.join(__dirname, 'preload.cjs') },
   });
   await mainWindow.loadURL(url);
 

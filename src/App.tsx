@@ -14,6 +14,7 @@ import { AutoVideoModal } from "./components/AutoVideoModal";
 import { ExportModal } from "./components/ExportModal";
 import { ThumbnailModal } from "./components/ThumbnailModal";
 import { YouTubePublishModal } from "./components/YouTubePublishModal";
+import { ApiKeys } from "./components/ApiKeys";
 import { OfflineIndicator } from "./components/OfflineIndicator";
 
 type MobileDrawer = "none" | "left" | "inspector";
@@ -84,6 +85,7 @@ const StudioShell: React.FC = () => {
 
       {/* Indicateur hors ligne PWA */}
       <OfflineIndicator />
+      <ApiKeys />
 
       {/* Feedback discret */}
       {toast && (
