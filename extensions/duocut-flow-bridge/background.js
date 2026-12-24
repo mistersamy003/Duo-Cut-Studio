@@ -1,4 +1,7 @@
 const FLOW_URL = 'https://labs.google/fx/tools/flow';
+const LOCAL_PORTS = [3000, 3001, 3002, 3003, 3004, 3005];
+const FLOW_PATTERNS = ['https://labs.google/*', 'https://flow.google/*'];
+
 const DEFAULT_STATE = {
   items: [],
   currentIndex: 0,
@@ -9,6 +12,8 @@ const DEFAULT_STATE = {
   autoPickFirst: false,
   running: false,
   sourceTabId: null,
+  desktopPort: null,
+  lastQueueId: null,
   statusText: 'En attente d’une file depuis Duo Cut Studio',
 };
 
@@ -43,18 +48,119 @@ function broadcastProgress(state) {
   }
 }
 
+function isFlowUrl(url = '') {
+  return /^https:\/\/(labs\.google|flow\.google)\//i.test(url);
+}
+
+async function ensureAutomatorInjected(tabId) {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['flow-automator.js'],
+    });
+  } catch {
+    // Already injected or tab not ready
+  }
+}
+
+async function notifyFlowTabs(state, advance = false) {
+  const flowTabs = await chrome.tabs.query({ url: FLOW_PATTERNS });
+  for (const t of flowTabs) {
+    if (t.id) {
+      chrome.tabs.sendMessage(t.id, { type: 'STATE_UPDATED', state, advance }).catch(() => {});
+    }
+  }
+}
+
 async function openOrFocusFlowTab() {
-  const tabs = await chrome.tabs.query({ url: ['https://labs.google/fx/tools/flow*', 'https://labs.google/*'] });
+  const tabs = await chrome.tabs.query({ url: FLOW_PATTERNS });
   const flowTab = tabs.find((t) => (t.url || '').includes('/flow')) || tabs[0];
   if (flowTab?.id) {
     await chrome.tabs.update(flowTab.id, { active: true });
     if (flowTab.windowId) {
       await chrome.windows.update(flowTab.windowId, { focused: true }).catch(() => {});
     }
+    await ensureAutomatorInjected(flowTab.id);
     return flowTab;
   }
   return chrome.tabs.create({ url: FLOW_URL, active: true });
 }
+
+// Pull queue from the local Windows Electron app server (http://127.0.0.1:3000..3005/api/flow/queue)
+async function syncFromDesktopApp(force = false) {
+  const current = await getState();
+  for (const port of LOCAL_PORTS) {
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 450);
+      const res = await fetch(`http://127.0.0.1:${port}/api/flow/queue`, {
+        signal: controller.signal,
+      });
+      clearTimeout(t);
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (!data || !Array.isArray(data.items) || !data.items.length) continue;
+      if (!force && data.queueId && data.queueId === current.lastQueueId) {
+        return { synced: false, port, state: current };
+      }
+      const next = await setState({
+        items: data.items.map((it) => ({
+          sceneId: String(it.sceneId),
+          index: Number(it.index) || 0,
+          title: String(it.title || `Scène ${(Number(it.index) || 0) + 1}`),
+          prompt: String(it.prompt || ''),
+          status: 'pending',
+        })),
+        currentIndex: 0,
+        model: data.model || 'Nano Banana Pro',
+        aspectRatio: data.aspectRatio || '16:9',
+        autoRun: data.autoRun !== false,
+        autoDownload: Boolean(data.autoDownload),
+        autoPickFirst: Boolean(data.autoPickFirst),
+        running: true,
+        desktopPort: port,
+        lastQueueId: data.queueId || String(Date.now()),
+        statusText: `${data.items.length} scène(s) reçues de Duo Cut Studio !`,
+      });
+      await notifyFlowTabs(next, true);
+      return { synced: true, port, state: next };
+    } catch {
+      // port not running Duo Cut Studio
+    }
+  }
+  return { synced: false, port: null, state: current };
+}
+
+// Push captured image back to the local Windows Electron app server
+async function postImageToDesktop(port, payload) {
+  const targets = port ? [port] : LOCAL_PORTS;
+  for (const p of targets) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${p}/api/flow/image`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) return true;
+    } catch {
+      // try next port
+    }
+  }
+  return false;
+}
+
+// Whenever a Google Flow tab finishes loading, pull any pending Electron queue & trigger automation!
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.status !== 'complete' || !isFlowUrl(tab?.url || '')) return;
+  await ensureAutomatorInjected(tabId);
+  await syncFromDesktopApp(false);
+  const state = await getState();
+  if (state.running && state.items.length > 0) {
+    setTimeout(() => {
+      chrome.tabs.sendMessage(tabId, { type: 'STATE_UPDATED', state, advance: true }).catch(() => {});
+    }, 1000);
+  }
+});
 
 async function fetchImageAsDataUrl(url) {
   const res = await fetch(url);
@@ -88,13 +194,13 @@ chrome.downloads.onChanged.addListener(async (delta) => {
 
   const [item] = await chrome.downloads.search({ id: delta.id });
   if (!item?.url || !item.mime?.startsWith('image/')) return;
-  if (item.url.startsWith('data:')) return; // avoid loop with our own auto-download
+  if (item.url.startsWith('data:')) return;
 
   try {
     const dataUrl = await fetchImageAsDataUrl(item.url);
     await handleImageCaptured({ sceneId: current.sceneId, index: current.index, dataUrl, fromDownload: true });
   } catch {
-    // User can still click "Utiliser" inside Flow HUD
+    // ignore
   }
 });
 
@@ -107,17 +213,18 @@ async function handleImageCaptured({ sceneId, index, dataUrl, fromDownload = fal
   const item = state.items[idx];
   if (!item) return { ok: false };
 
-  // Deliver image straight back to Duo Cut Studio tab
+  const payload = { sceneId: item.sceneId, index: item.index, dataUrl };
+
+  // Deliver image back to Web tab (Brave)
   if (state.sourceTabId) {
     chrome.tabs.sendMessage(state.sourceTabId, {
       type: 'IMAGE_CAPTURED',
-      payload: {
-        sceneId: item.sceneId,
-        index: item.index,
-        dataUrl,
-      },
+      payload,
     }).catch(() => {});
   }
+
+  // Deliver image back to Windows Electron app (localhost server)
+  await postImageToDesktop(state.desktopPort, payload);
 
   if (state.autoDownload && !fromDownload) {
     downloadDataUrl(dataUrl, item.index);
@@ -134,24 +241,25 @@ async function handleImageCaptured({ sceneId, index, dataUrl, fromDownload = fal
     currentIndex: finished ? nextItems.length : nextPending,
     running: finished ? false : state.running,
     statusText: finished
-      ? `Terminé ! ${nextItems.length} scène(s) envoyée(s) vers Duo Cut Studio ✓`
-      : `Scène ${item.index + 1} envoyée ! Passage à la scène ${nextItems[nextPending].index + 1}…`,
+      ? `Terminé ! ${nextItems.length} scène(s) envoyée(s) ✓`
+      : `Scène ${item.index + 1} envoyée ! Suite : scène ${nextItems[nextPending].index + 1}…`,
   });
 
-  // Notify Flow tab HUD to advance
-  const flowTabs = await chrome.tabs.query({ url: ['https://labs.google/*'] });
-  for (const t of flowTabs) {
-    if (t.id) {
-      chrome.tabs.sendMessage(t.id, { type: 'STATE_UPDATED', state: nextState, advance: !finished }).catch(() => {});
-    }
-  }
+  await notifyFlowTabs(nextState, !finished);
   return { ok: true, finished, state: nextState };
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     if (msg?.type === 'GET_STATE') {
-      sendResponse(await getState());
+      const synced = await syncFromDesktopApp(false);
+      sendResponse(synced.state);
+      return;
+    }
+
+    if (msg?.type === 'SYNC_DESKTOP') {
+      const synced = await syncFromDesktopApp(true);
+      sendResponse(synced);
       return;
     }
 
@@ -191,6 +299,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         autoPickFirst: Boolean(payload.autoPickFirst),
         running: items.length > 0,
         sourceTabId,
+        lastQueueId: payload.queueId || String(Date.now()),
         statusText: items.length
           ? `${items.length} scène(s) prêtes — ouverture de Google Flow…`
           : 'Aucune scène à générer',
@@ -200,7 +309,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (flowTab?.id) {
           setTimeout(() => {
             chrome.tabs.sendMessage(flowTab.id, { type: 'STATE_UPDATED', state: next, advance: true }).catch(() => {});
-          }, 900);
+          }, 1500);
         }
       }
       sendResponse({ ok: true, state: next });
@@ -223,6 +332,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         running: finished ? false : state.running,
         statusText: finished ? 'File terminée.' : `Scène suivante : ${nextItems[idx].index + 1}`,
       });
+      await notifyFlowTabs(next, !finished);
       sendResponse({ ok: true, state: next });
       return;
     }
@@ -234,6 +344,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         running: false,
         statusText: 'File vidée',
       });
+      await notifyFlowTabs(next, false);
       sendResponse({ ok: true, state: next });
       return;
     }
@@ -255,6 +366,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg?.type === 'OPEN_FLOW') {
+      await syncFromDesktopApp(false);
       await openOrFocusFlowTab();
       sendResponse({ ok: true });
       return;

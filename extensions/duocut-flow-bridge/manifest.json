@@ -1,17 +1,20 @@
 {
   "manifest_version": 3,
   "name": "Duo Cut Studio — Pont Google Flow",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Envoie les prompts des scènes de Duo Cut Studio vers Google Flow (Brave), sélectionne Nano Banana Pro ou 2 et le bon format (16:9 / 9:16), puis renvoie les images générées directement dans le logiciel.",
   "permissions": [
     "storage",
     "tabs",
     "clipboardWrite",
+    "clipboardRead",
     "downloads",
-    "activeTab"
+    "activeTab",
+    "scripting"
   ],
   "host_permissions": [
     "https://labs.google/*",
+    "https://flow.google/*",
     "https://*.googleusercontent.com/*",
     "http://localhost/*",
     "http://127.0.0.1/*",
@@ -38,8 +41,8 @@
     },
     {
       "matches": [
-        "https://labs.google/fx/tools/flow*",
-        "https://labs.google/*"
+        "https://labs.google/*",
+        "https://flow.google/*"
       ],
       "js": ["flow-automator.js"],
       "run_at": "document_idle"

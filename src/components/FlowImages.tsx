@@ -127,14 +127,37 @@ export const FlowImages: React.FC = () => {
     };
   }, []);
 
-  // Optional Windows Desktop downloads folder watcher fallback
+  // Optional Windows Desktop downloads folder watcher & local Brave bridge polling
   useEffect(() => {
-    if (!bridge?.onDownloadedImage || !bridge?.watchDownloads) return undefined;
-    const stop = bridge.onDownloadedImage((url: string) => applyRef.current(undefined, url));
-    bridge.watchDownloads(true);
+    const cleanups: Array<() => void> = [];
+
+    if (bridge?.onDownloadedImage && bridge?.watchDownloads) {
+      const stop = bridge.onDownloadedImage((url: string) => applyRef.current(undefined, url));
+      bridge.watchDownloads(true);
+      cleanups.push(() => {
+        stop?.();
+        bridge.watchDownloads(false);
+      });
+    }
+
+    const pollId = window.setInterval(async () => {
+      try {
+        const res = await fetch("/api/flow/images");
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          images?: Array<{ sceneId?: string; dataUrl?: string }>;
+        };
+        (data.images || []).forEach((img) => {
+          if (img.dataUrl) applyRef.current(img.sceneId, img.dataUrl);
+        });
+      } catch {
+        // ignore offline/static mode
+      }
+    }, 2000);
+    cleanups.push(() => window.clearInterval(pollId));
+
     return () => {
-      stop?.();
-      bridge.watchDownloads(false);
+      cleanups.forEach((fn) => fn());
     };
   }, [bridge]);
 
@@ -172,7 +195,7 @@ export const FlowImages: React.FC = () => {
   const selectAll = () => setSelectedIds(new Set(project.scenes.map((s) => s.id)));
   const selectNone = () => setSelectedIds(new Set());
 
-  const handleSendToBrave = () => {
+  const handleSendToBrave = async () => {
     if (queueItems.length === 0) {
       showToast("Cochez au moins une scène à générer dans Google Flow.");
       return;
@@ -191,6 +214,19 @@ export const FlowImages: React.FC = () => {
     navigator.clipboard.writeText(queueItems[0].prompt).catch(() => {});
     setTargetIdx(queueItems[0].index);
 
+    // Push queue to local server so the Brave extension grabs it automatically even when running from the Windows Electron app!
+    let pushedToLocalServer = false;
+    try {
+      const res = await fetch("/api/flow/queue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      pushedToLocalServer = res.ok;
+    } catch {
+      pushedToLocalServer = false;
+    }
+
     if (extConnected) {
       window.postMessage(
         { source: "DUOCUT_STUDIO", type: "DUOCUT_FLOW_QUEUE", payload },
@@ -199,11 +235,15 @@ export const FlowImages: React.FC = () => {
       setQueueStatus(`${queueItems.length} scène(s) envoyées vers Brave (${model} · ${project.aspectRatio})`);
       showToast(`File de ${queueItems.length} scène(s) envoyée vers Google Flow !`);
     } else {
-      // Open Google Flow even if extension isn't loaded yet, with prompt copied
       if (bridge?.openFlow) bridge.openFlow();
       else window.open(FLOW_URL, "_blank", "noopener,noreferrer");
-      setShowGuide(true);
-      showToast("Prompt copié ! Installez l'extension Brave pour tout automatiser.");
+      if (pushedToLocalServer) {
+        setQueueStatus(`File prête sur localhost (${queueItems.length} scènes). Dans Brave, cliquez « Sync Duo Cut » dans le panneau flottant en bas à droite.`);
+        showToast("Google Flow ouvert — l'extension Brave récupère la file automatiquement !");
+      } else {
+        setShowGuide(true);
+        showToast("Prompt copié ! Installez ou rechargez l'extension Brave.");
+      }
     }
   };
 

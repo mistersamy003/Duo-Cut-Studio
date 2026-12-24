@@ -17,6 +17,7 @@ var ai = () => new GoogleGenAI({
   httpOptions: { headers: { "User-Agent": "aistudio-build" } }
 });
 var app = express();
+app.use("/api/flow/image", express.json({ limit: "25mb" }));
 app.use(express.json({ limit: "1mb" }));
 app.get("/api/health", (_req, res) => {
   res.json({
@@ -229,6 +230,69 @@ async function geminiSpeech(body, res) {
   }
   res.json({ provider: "gemini", mimeType: "audio/wav", audioBase64: buffer.toString("base64") });
 }
+var pendingFlowQueue = null;
+var pendingFlowImages = [];
+function setFlowCors(req, res) {
+  const origin = String(req.headers.origin || "");
+  if (origin.startsWith("chrome-extension://") || origin.startsWith("https://labs.google") || origin.startsWith("https://flow.google") || origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1")) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Allow-Private-Network", "true");
+  }
+  if (req.method === "OPTIONS") {
+    res.status(204).end();
+    return true;
+  }
+  return false;
+}
+app.options("/api/flow/queue", (req, res) => {
+  setFlowCors(req, res);
+});
+app.post("/api/flow/queue", (req, res) => {
+  if (setFlowCors(req, res)) return;
+  const body = req.body || {};
+  const items = Array.isArray(body.items) ? body.items : [];
+  pendingFlowQueue = {
+    queueId: String(Date.now()),
+    model: String(body.model || "Nano Banana Pro"),
+    aspectRatio: String(body.aspectRatio || "16:9"),
+    autoRun: body.autoRun !== false,
+    autoDownload: Boolean(body.autoDownload),
+    autoPickFirst: Boolean(body.autoPickFirst),
+    items: items.map((it) => ({
+      sceneId: String(it.sceneId || ""),
+      index: Number(it.index) || 0,
+      title: String(it.title || ""),
+      prompt: String(it.prompt || "")
+    }))
+  };
+  res.json({ ok: true, queueId: pendingFlowQueue.queueId });
+});
+app.get("/api/flow/queue", (req, res) => {
+  if (setFlowCors(req, res)) return;
+  res.json(pendingFlowQueue || { items: [] });
+});
+app.options("/api/flow/image", (req, res) => {
+  setFlowCors(req, res);
+});
+app.post("/api/flow/image", (req, res) => {
+  if (setFlowCors(req, res)) return;
+  const { sceneId, index, dataUrl } = req.body || {};
+  if (typeof dataUrl === "string" && dataUrl.startsWith("data:image/")) {
+    pendingFlowImages.push({
+      sceneId: String(sceneId || ""),
+      index: Number(index) || 0,
+      dataUrl
+    });
+  }
+  res.json({ ok: true });
+});
+app.get("/api/flow/images", (req, res) => {
+  if (setFlowCors(req, res)) return;
+  const out = pendingFlowImages.splice(0, pendingFlowImages.length);
+  res.json({ images: out });
+});
 app.get("/api/tts/status", (_req, res) => {
   res.json({
     browser: true,
