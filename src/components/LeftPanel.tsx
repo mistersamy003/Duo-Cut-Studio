@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
+import { ApiKeys } from "./ApiKeys";
+import { KeyRound } from "lucide-react";
 import {
   ArrowLeftRight,
   Captions,
@@ -107,7 +109,7 @@ const SubtitlePresetCard: React.FC<{
   );
 };
 
-const TABS: Array<{
+const ALL_TABS: Array<{
   id: LeftPanelTab;
   label: string;
   shortLabel: string;
@@ -120,7 +122,10 @@ const TABS: Array<{
   { id: "effects", label: "Effets visuels", shortLabel: "Effets", icon: Sparkles },
   { id: "filters", label: "Filtres couleur", shortLabel: "Filtres", icon: Palette },
   { id: "audio", label: "Audio & SFX", shortLabel: "Audio", icon: Music },
+  { id: "keys", label: "Clés API", shortLabel: "Clés", icon: KeyRound },
 ];
+// Le coffre à clés n'existe que dans l'application Windows
+const TABS = ALL_TABS.filter((t) => t.id !== "keys" || (window as any).duocut);
 
 export const LeftPanel: React.FC<{ onClose?: () => void }> = ({ onClose }) => {
   const {
@@ -393,6 +398,7 @@ export const LeftPanel: React.FC<{ onClose?: () => void }> = ({ onClose }) => {
           )}
 
           {/* TAB 2: BIBLIOTHÈQUE MÉDIAS & B-ROLL */}
+          {leftTab === "keys" && <ApiKeys />}
           {leftTab === "media" && (
             <>
               <input

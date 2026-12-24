@@ -546,13 +546,26 @@ Propose les textes courts et les prompts d'illustrations cartoon 2D pour les 3 f
   }
 });
 
-const ASSISTANT_PROMPT = `Tu es l'assistant de Duo Cut Studio, expert en montage vidéo YouTube (accroche, rythme, rétention, voix off, sous-titres, miniatures). Réponds en français, brièvement, en texte simple sans Markdown.
-Pour préparer une production, pose UNE question à la fois : une vidéo ou une série (combien), sujet, public, durée, format, style visuel et ton, voix off, publication ou programmation (dates). Ne redemande pas ce qui est déjà dit. Termine par un récapitulatif à faire valider.
-Tu ne peux pas encore agir dans l'outil (ni créer, ni exporter, ni publier) : ne prétends jamais l'avoir fait. Après validation, explique comment le faire à la main.`;
+const ASSISTANT_PROMPT = `Tu es l'assistant de Duo Cut Studio, expert en montage vidéo YouTube. Réponds en français, brièvement, sans Markdown.
+Tu peux créer UNE vidéo à la fois : script et scènes ajoutés à la timeline (remplace le montage actuel), puis export si demandé. Tu ne peux pas encore enchaîner une série ni publier : dis-le.
+Pose une question à la fois (sujet, format 16:9 ou 9:16, ton, export ou non). Quand tout est connu, récapitule, mets ready à true et invite à toucher « Lancer ».
+Dans heard, transcris le message audio s'il y en a un, sinon laisse vide.`;
+const ASSISTANT_SCHEMA = {
+  type: "object",
+  properties: {
+    heard: { type: "string" },
+    reply: { type: "string" },
+    ready: { type: "boolean" },
+    topic: { type: "string" },
+    format: { type: "string", enum: ["16:9", "9:16"] },
+    export: { type: "boolean" },
+  },
+  required: ["heard", "reply", "ready", "topic", "format", "export"],
+};
 
 app.post("/api/chat", express.json(), async (req, res) => {
   if (!process.env.GEMINI_API_KEY) {
-    res.status(503).json({ message: "Ajoutez d'abord votre clé Gemini avec le bouton « Clés API »." });
+    res.status(503).json({ message: "Ajoutez d'abord votre clé Gemini dans l'onglet « Clés »." });
     return;
   }
   const history = (Array.isArray(req.body?.messages) ? req.body.messages : [])
@@ -564,16 +577,20 @@ app.post("/api/chat", express.json(), async (req, res) => {
       model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
       store: false,
       system_instruction: ASSISTANT_PROMPT,
-      input: `Conversation :\n${history}\nAssistant :`,
+      input: [
+        { type: "text", text: `Conversation :\n${history}` },
+        ...(typeof req.body?.audio === "string" ? [{ type: "audio" as const, data: req.body.audio, mime_type: "audio/wav" as const }] : []),
+      ],
+      response_format: { type: "text", mime_type: "application/json", schema: ASSISTANT_SCHEMA },
       generation_config: { thinking_level: "low" },
     });
-    res.json({ text: interaction.output_text?.trim() || "Je n'ai pas de réponse, reformulez." });
+    res.json(JSON.parse(interaction.output_text || ""));
   } catch (err: any) {
     const quota = err?.status === 429 || String(err?.message).includes("RESOURCE_EXHAUSTED");
     console.error("[/api/chat]", err?.message);
     res.status(quota ? 429 : 500).json({
       message: quota
-        ? "Quota Gemini atteint. Patientez ou remplacez la clé avec « Clés API »."
+        ? "Quota Gemini atteint. Patientez ou remplacez la clé dans l'onglet « Clés »."
         : `Gemini n'a pas répondu (${err?.status || "réseau"}).`,
     });
   }

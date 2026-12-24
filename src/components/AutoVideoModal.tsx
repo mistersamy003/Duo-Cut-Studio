@@ -223,7 +223,7 @@ export const AutoVideoModal: React.FC = () => {
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => setAspectRatio("16:9")}
+                  data-agent="r16:9" onClick={() => setAspectRatio("16:9")}
                   className={`py-2 rounded-lg text-xs font-medium border transition-colors ${
                     aspectRatio === "16:9"
                       ? "bg-[#242136] border-[#7C5CFF] text-white"
@@ -234,7 +234,7 @@ export const AutoVideoModal: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAspectRatio("9:16")}
+                  data-agent="r9:16" onClick={() => setAspectRatio("9:16")}
                   className={`py-2 rounded-lg text-xs font-medium border transition-colors ${
                     aspectRatio === "9:16"
                       ? "bg-[#242136] border-[#7C5CFF] text-white"
@@ -266,7 +266,7 @@ export const AutoVideoModal: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={handleGenerateWithGemini}
+              data-agent="gen" onClick={handleGenerateWithGemini}
               disabled={loading}
               className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold text-white bg-gradient-to-r from-[#7C5CFF] to-[#3B82F6] hover:brightness-110 disabled:opacity-60 transition-all"
             >
@@ -289,7 +289,7 @@ export const AutoVideoModal: React.FC = () => {
             <div className="p-3.5 rounded-lg bg-rose-950/40 border border-rose-500/40 flex items-start gap-2.5 text-xs text-rose-200">
               <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <p>{errorMsg}</p>
+                <p data-agent="error">{errorMsg}</p>
                 <button
                   type="button"
                   onClick={handleGenerateLocalDemo}
@@ -357,7 +357,7 @@ export const AutoVideoModal: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={handleInject}
+            data-agent="inject" onClick={handleInject}
             disabled={!previewResult}
             className="px-5 py-2 rounded-lg text-xs font-semibold bg-[#F4F4F6] text-[#0F0F12] hover:bg-white disabled:opacity-35 transition-colors"
           >

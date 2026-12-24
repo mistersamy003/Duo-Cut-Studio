@@ -252,6 +252,7 @@ export const ExportModal: React.FC = () => {
         <div className="px-5 py-3.5 border-t border-[#27272A] bg-[#141418] flex items-center justify-end gap-2">
           <button
             type="button"
+            data-agent={exporting ? "exporting" : undefined}
             onClick={handleClose}
             className="px-3.5 py-2 rounded-lg text-xs font-medium text-[#A1A1AA] hover:text-white hover:bg-[#22222A] transition-colors"
           >
@@ -260,7 +261,7 @@ export const ExportModal: React.FC = () => {
           {!exporting && (
             <button
               type="button"
-              onClick={handleStartExport}
+              data-agent="export" onClick={handleStartExport}
               className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#F4F4F6] text-[#0F0F12] hover:bg-white transition-colors"
             >
               Lancer l&apos;export

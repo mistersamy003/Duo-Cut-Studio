@@ -1,4 +1,27 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Mic, Send, Square, Wand2 } from "lucide-react";
+import { Control, Plan, runPlan } from "./agent";
+
+// Convertit l'enregistrement en WAV 16 kHz mono, en base64
+async function toWav(blob: Blob) {
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  const pcm = (await ctx.decodeAudioData(await blob.arrayBuffer())).getChannelData(0);
+  ctx.close();
+  const view = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+  const text = (o: number, s: string) => [...s].forEach((c, i) => view.setUint8(o + i, c.charCodeAt(0)));
+  text(0, "RIFF"); view.setUint32(4, 36 + pcm.length * 2, true); text(8, "WAVEfmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, 16000, true); view.setUint32(28, 32000, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, "data"); view.setUint32(40, pcm.length * 2, true);
+  pcm.forEach((v, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 32767, true));
+  const url = await new Promise<string>((done) => {
+    const reader = new FileReader();
+    reader.onload = () => done(reader.result as string);
+    reader.readAsDataURL(new Blob([view]));
+  });
+  return url.split(",")[1];
+}
 
 type Message = { role: "user" | "assistant"; text: string };
 const HELLO: Message = { role: "assistant", text: "Bonjour ! Voulez-vous préparer une seule vidéo ou une série ?" };
@@ -14,11 +37,73 @@ export const AssistantChat: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
 
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [running, setRunning] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [cursor, setCursor] = useState({ x: 200, y: 200 });
+  const [step, setStep] = useState("");
+  const control = useRef<Control>({ paused: false, stopped: false });
+  const recorder = useRef<MediaRecorder | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [fab, setFab] = useState({ x: window.innerWidth - 80, y: window.innerHeight - 160 });
+  const drag = useRef({ x: 0, y: 0, moved: false, down: false });
+
+  const pause = (value: boolean) => { control.current.paused = value; setPaused(value); };
+  const stop = () => { control.current.stopped = true; };
+
+  const launch = async () => {
+    if (!plan) return;
+    control.current = { paused: false, stopped: false };
+    setPaused(false);
+    setRunning(true);
+    setPlan(null);
+    const say = (text: string) => setMessages((m) => [...m, { role: "assistant", text }]);
+    (window as any).duocut.keepAwake(true);
+    try {
+      await runPlan(plan, control.current, (x, y) => setCursor({ x, y }), (t) => { setStep(t); say(t); });
+      say("Terminé.");
+    } catch (err) {
+      say((err as Error).message);
+    }
+    (window as any).duocut.keepAwake(false);
+    setRunning(false);
+  };
+
+  // « pause », « reprends » et « stop » agissent tout de suite
+  const command = (text: string) => {
+    if (!running) return;
+    if (/\b(stop|arrête|annule)/i.test(text)) stop();
+    else if (/\b(reprends|continue)/i.test(text)) pause(false);
+    else pause(true);
+  };
+
+  const record = async () => {
+    if (recorder.current?.state === "recording") return recorder.current.stop();
+    setError("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chunks: Blob[] = [];
+      const rec = new MediaRecorder(stream);
+      rec.ondataavailable = (e) => chunks.push(e.data);
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+        ask(messages, await toWav(new Blob(chunks)));
+      };
+      recorder.current = rec;
+      rec.start();
+      setRecording(true);
+      setTimeout(() => rec.state === "recording" && rec.stop(), 20000);
+    } catch {
+      setError("Micro indisponible. Vérifiez l'autorisation dans Windows.");
+    }
+  };
+
   useEffect(() => end.current?.scrollIntoView(), [messages, busy, open]);
 
   if (!(window as any).duocut) return null; // application Windows uniquement
 
-  const ask = async (history: Message[]) => {
+  const ask = async (history: Message[], audio?: string) => {
     setBusy(true);
     setError("");
     request.current = new AbortController();
@@ -26,12 +111,15 @@ export const AssistantChat: React.FC = () => {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: history }),
+        body: JSON.stringify({ messages: history, audio }),
         signal: request.current.signal,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message);
-      setMessages([...history, { role: "assistant", text: data.text }]);
+      if (audio) command(data.heard);
+      const said: Message[] = audio ? [{ role: "user", text: data.heard }] : [];
+      setMessages((m) => [...m, ...said, { role: "assistant", text: data.reply }]);
+      setPlan(data.ready ? data : null);
     } catch (err) {
       const e = err as Error;
       setError(e.name === "AbortError" ? "Réponse arrêtée." : e.message);
@@ -44,20 +132,46 @@ export const AssistantChat: React.FC = () => {
     const history: Message[] = [...messages, { role: "user", text: draft.trim() }];
     setMessages(history);
     setDraft("");
+    command(draft);
     ask(history);
   };
 
-  if (!open)
-    return (
-      <button type="button" onClick={() => setOpen(true)}
-        className="fixed bottom-4 left-28 z-50 px-3 py-1 rounded text-xs text-white bg-[#3B82F6] shadow-xl">
-        Assistant IA
-      </button>
-    );
-
   return (
+    <>
+      {running && (
+        <>
+          <div className="fixed z-[100] pointer-events-none transition-all duration-700" style={{ left: cursor.x, top: cursor.y }}>
+            <svg width="26" height="26" viewBox="0 0 24 24"><path d="M3 2l17 10-8 2-4 8z" fill="#7C5CFF" stroke="#fff" /></svg>
+            <span className="rounded bg-[#7C5CFF] px-2 py-0.5 text-[11px] text-white">Assistant</span>
+          </div>
+          <div className="fixed z-[95] top-2 left-1/2 -translate-x-1/2 flex gap-3 items-center rounded-full bg-[#1A1A22] border border-[#7C5CFF] px-4 py-2 text-xs text-white">
+            <span>{paused ? "En pause" : step}</span>
+            <button type="button" onClick={() => pause(!paused)}>{paused ? "Reprendre" : "Pause"}</button>
+            <button type="button" className="text-red-400" onClick={stop}>Arrêter</button>
+          </div>
+        </>
+      )}
+      <button type="button" aria-label="Assistant IA" style={{ left: fab.x, top: fab.y }}
+        className="fixed z-[96] w-14 h-14 rounded-full flex items-center justify-center bg-gradient-to-br from-[#7C5CFF] to-[#3B82F6] text-white shadow-2xl touch-none cursor-grab"
+        onPointerDown={(e) => {
+          drag.current = { x: e.clientX - fab.x, y: e.clientY - fab.y, moved: false, down: true };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (!d.down) return;
+          const x = e.clientX - d.x, y = e.clientY - d.y;
+          if (!d.moved && Math.hypot(x - fab.x, y - fab.y) < 8) return;
+          d.moved = true;
+          setFab({ x: Math.max(0, Math.min(window.innerWidth - 56, x)), y: Math.max(0, Math.min(window.innerHeight - 56, y)) });
+        }}
+        onPointerUp={() => { drag.current.down = false; if (!drag.current.moved) setOpen((o) => !o); }}
+        onKeyDown={(e) => { if (e.key === "Enter") setOpen((o) => !o); }}>
+        <Wand2 className="w-6 h-6" />
+      </button>
+      {open && (
     <div style={{ left: pos.x, top: pos.y }}
-      className="fixed z-50 w-96 max-w-[95vw] h-[28rem] max-h-[80vh] flex flex-col rounded-xl bg-[#1A1A22] border border-[#7C5CFF]/60 shadow-2xl text-xs text-white">
+      className="fixed z-[90] w-96 max-w-[95vw] h-[28rem] max-h-[80vh] flex flex-col rounded-xl bg-[#1A1A22] border border-[#7C5CFF]/60 shadow-2xl text-xs text-white">
       <div className="flex justify-between items-center px-3 py-2 cursor-move border-b border-[#27272A] touch-none select-none"
         onPointerDown={(e) => {
           if ((e.target as HTMLElement).closest("button")) return;
@@ -90,17 +204,28 @@ export const AssistantChat: React.FC = () => {
             {error} <button type="button" className="underline" onClick={() => ask(messages)}>Réessayer</button>
           </div>
         )}
+        {plan && !running && (
+          <button type="button" onClick={launch} className="w-full rounded-lg bg-green-600 py-2 font-semibold">
+            Lancer : {plan.topic} ({plan.format}{plan.export ? ", avec export" : ""})
+          </button>
+        )}
         <div ref={end} />
       </div>
       <div className="flex gap-2 p-2 border-t border-[#27272A]">
         <input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()}
           placeholder="Votre message"
           className="flex-1 min-w-0 rounded bg-[#0F0F12] border border-[#27272A] px-2 py-1" />
+        <button type="button" onClick={record} disabled={busy} aria-label={recording ? "Envoyer l'audio" : "Parler"}
+          className={`px-2 rounded ${recording ? "bg-red-600 animate-pulse" : "bg-[#27272F]"}`}>
+          {recording ? <Square className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+        </button>
         <button type="button" onClick={busy ? () => request.current?.abort() : send}
           className="px-3 rounded bg-[#7C5CFF]">
           {busy ? "Arrêter" : "Envoyer"}
         </button>
       </div>
     </div>
+      )}
+    </>
   );
 };

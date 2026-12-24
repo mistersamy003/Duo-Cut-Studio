@@ -108,7 +108,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         <button
           type="button"
-          onClick={() => setAutoModalOpen(true)}
+          data-agent="open-auto" onClick={() => setAutoModalOpen(true)}
           className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs font-semibold text-white bg-gradient-to-r from-[#7C5CFF] to-[#3B82F6] hover:brightness-110 active:scale-[0.99] transition-all whitespace-nowrap shrink-0"
         >
           <Wand2 className="w-3.5 h-3.5" />
@@ -219,7 +219,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
-          onClick={() => setExportModalOpen(true)}
+          data-agent="open-export" onClick={() => setExportModalOpen(true)}
           title="Exporter la vidéo"
           className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs font-semibold bg-[#F4F4F6] text-[#0F0F12] hover:bg-white transition-colors whitespace-nowrap shrink-0"
         >

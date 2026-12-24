@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker } = require('electron');
 const net = require('net');
 const path = require('path');
 const { pathToFileURL } = require('url');
@@ -41,6 +41,11 @@ async function startApp() {
 
   loadKeys();
   registerVault();
+  let blocker = null;
+  ipcMain.handle('awake', (_e, on) => {
+    if (blocker !== null) powerSaveBlocker.stop(blocker);
+    blocker = on ? powerSaveBlocker.start('prevent-display-sleep') : null;
+  });
 
   await import(pathToFileURL(path.join(__dirname, 'dist-server', 'server.mjs')).href);
   const url = `http://localhost:${port}`;
