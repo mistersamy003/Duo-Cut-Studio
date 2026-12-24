@@ -4,6 +4,7 @@ import { FlowImages } from "./FlowImages";
 import { Settings as SettingsIcon } from "lucide-react";
 import {
   ArrowLeftRight,
+  BellRing,
   Captions,
   Download,
   FolderOpen,
@@ -41,6 +42,7 @@ import {
   FiltersGalleryTab,
   TransitionsGalleryTab,
 } from "./EffectsGalleryTab";
+import { CtaOverlayTab } from "./CtaOverlayTab";
 
 const SubtitlePresetCard: React.FC<{
   preset: SubtitlePresetConfig;
@@ -122,6 +124,7 @@ const ALL_TABS: Array<{
   { id: "transitions", label: "Transitions", shortLabel: "Transit.", icon: ArrowLeftRight },
   { id: "effects", label: "Effets visuels", shortLabel: "Effets", icon: Sparkles },
   { id: "filters", label: "Filtres couleur", shortLabel: "Filtres", icon: Palette },
+  { id: "cta", label: "Liker & S'abonner", shortLabel: "Abonner", icon: BellRing },
   { id: "audio", label: "Audio & SFX", shortLabel: "Audio", icon: Music },
   { id: "flow", label: "Images Google Flow", shortLabel: "Flow", icon: ImagePlus },
   { id: "settings", label: "Paramètres", shortLabel: "Réglages", icon: SettingsIcon },
@@ -572,7 +575,10 @@ export const LeftPanel: React.FC<{ onClose?: () => void }> = ({ onClose }) => {
           {/* TAB 6: FILTRES COULEUR */}
           {leftTab === "filters" && <FiltersGalleryTab />}
 
-          {/* TAB 5: AUDIO & SFX */}
+          {/* TAB 7: BOUTON LIKER & S'ABONNER */}
+          {leftTab === "cta" && <CtaOverlayTab />}
+
+          {/* TAB 8: AUDIO & SFX */}
           {leftTab === "audio" && (
             <div className="space-y-5">
               <div className="space-y-2">

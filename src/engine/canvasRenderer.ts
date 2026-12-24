@@ -1,10 +1,12 @@
 import type {
   AspectRatio,
+  CtaOverlaySettings,
   GlobalEffects,
   SceneClip,
   SubtitleClip,
 } from "../types/editor";
 import { getSubtitlePreset } from "../data/presets";
+import { drawCtaOverlay } from "./ctaRenderer";
 
 const imageCache = new Map<string, HTMLImageElement | "loading" | "error">();
 const videoCache = new Map<string, HTMLVideoElement>();
@@ -467,6 +469,7 @@ export interface RenderFrameOptions {
   scenes: SceneClip[];
   subtitles: SubtitleClip[];
   effects: GlobalEffects;
+  ctaSettings?: CtaOverlaySettings;
   currentTime: number;
 }
 
@@ -477,6 +480,7 @@ export function renderEditorFrame({
   scenes,
   subtitles,
   effects,
+  ctaSettings,
   currentTime,
 }: RenderFrameOptions): void {
   ctx.fillStyle = "#08080A";
@@ -576,6 +580,11 @@ export function renderEditorFrame({
   );
   if (activeSub) {
     drawAnimatedSubtitle(ctx, activeSub, currentTime, width, height);
+  }
+
+  // Strategic motion-animated Like & Subscribe overlay
+  if (ctaSettings) {
+    drawCtaOverlay(ctx, ctaSettings, currentTime, width, height);
   }
 }
 

@@ -62,6 +62,7 @@ export async function exportProjectVideo(options: ExportOptions): Promise<Export
     scenes: project.scenes,
     subtitles: project.subtitles,
     effects: project.globalEffects,
+    ctaSettings: project.ctaSettings,
     currentTime: rangeStart,
   });
 
@@ -176,6 +177,7 @@ export async function exportProjectVideo(options: ExportOptions): Promise<Export
         scenes: project.scenes,
         subtitles: project.subtitles,
         effects: project.globalEffects,
+        ctaSettings: project.ctaSettings,
         currentTime: timelineT,
       });
 

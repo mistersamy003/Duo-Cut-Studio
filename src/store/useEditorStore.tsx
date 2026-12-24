@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import type {
   AspectRatio,
+  CtaOverlaySettings,
   EditorTool,
   GeneratedScriptResponse,
   GlobalEffects,
@@ -35,20 +36,47 @@ import { audioEngine } from "../engine/audioEngine";
 import { ttsEngine } from "../engine/ttsEngine";
 import { buildPollinationsUrl, pickFallbackStudioImage } from "../engine/demoGenerator";
 import { clearMediaCacheEntry } from "../engine/canvasRenderer";
+import {
+  computeStrategicCtaClips,
+  CTA_DURATION_SEC,
+  DEFAULT_CTA_SETTINGS,
+} from "../engine/ctaRenderer";
 
 const STORAGE_KEY = "duo-cut-studio-project-v1";
+
+function withDefaultCta(project: ProjectState): ProjectState {
+  if (project.ctaSettings) {
+    return {
+      ...project,
+      ctaSettings: {
+        ...DEFAULT_CTA_SETTINGS,
+        ...project.ctaSettings,
+        clips: Array.isArray(project.ctaSettings.clips)
+          ? project.ctaSettings.clips
+          : computeStrategicCtaClips(project.scenes),
+      },
+    };
+  }
+  return {
+    ...project,
+    ctaSettings: {
+      ...DEFAULT_CTA_SETTINGS,
+      clips: computeStrategicCtaClips(project.scenes),
+    },
+  };
+}
 
 function loadInitialProject(): ProjectState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialAtlantisProject();
+    if (!raw) return withDefaultCta(createInitialAtlantisProject());
     const parsed = JSON.parse(raw) as ProjectState;
     if (!parsed || !Array.isArray(parsed.scenes) || parsed.scenes.length === 0) {
-      return createInitialAtlantisProject();
+      return withDefaultCta(createInitialAtlantisProject());
     }
-    return parsed;
+    return withDefaultCta(parsed);
   } catch {
-    return createInitialAtlantisProject();
+    return withDefaultCta(createInitialAtlantisProject());
   }
 }
 
@@ -108,6 +136,10 @@ type Action =
     }
   | { type: "UPDATE_VOICE_SETTINGS"; patch: Partial<VoiceSettings> }
   | { type: "UPDATE_MUSIC_SETTINGS"; patch: Partial<MusicSettings> }
+  | { type: "UPDATE_CTA_SETTINGS"; patch: Partial<CtaOverlaySettings> }
+  | { type: "REGENERATE_CTA_CLIPS" }
+  | { type: "ADD_CTA_CLIP"; startTime: number }
+  | { type: "DELETE_CTA_CLIP"; id: string }
   | {
       type: "ALIGN_TO_VOICEOVER";
       scenes: SceneClip[];
@@ -424,11 +456,74 @@ function editorReducer(state: HistoryState, action: Action): HistoryState {
         },
       };
 
-    case "ALIGN_TO_VOICEOVER":
+    case "UPDATE_CTA_SETTINGS": {
+      const currentCta = p.ctaSettings ?? {
+        ...DEFAULT_CTA_SETTINGS,
+        clips: computeStrategicCtaClips(p.scenes),
+      };
+      return {
+        ...state,
+        present: {
+          ...p,
+          ctaSettings: { ...currentCta, ...action.patch },
+        },
+      };
+    }
+
+    case "REGENERATE_CTA_CLIPS": {
+      const currentCta = p.ctaSettings ?? DEFAULT_CTA_SETTINGS;
+      return pushHistory(state, {
+        ...p,
+        ctaSettings: {
+          ...currentCta,
+          clips: computeStrategicCtaClips(p.scenes),
+        },
+      });
+    }
+
+    case "ADD_CTA_CLIP": {
+      const currentCta = p.ctaSettings ?? {
+        ...DEFAULT_CTA_SETTINGS,
+        clips: computeStrategicCtaClips(p.scenes),
+      };
+      const newClip = {
+        id: `cta-manual-${Date.now()}`,
+        startTime: Math.max(0, Number(action.startTime.toFixed(2))),
+        duration: CTA_DURATION_SEC,
+        label: "Manuel",
+      };
+      return pushHistory(state, {
+        ...p,
+        ctaSettings: {
+          ...currentCta,
+          enabled: true,
+          clips: [...currentCta.clips, newClip].sort((a, b) => a.startTime - b.startTime),
+        },
+      });
+    }
+
+    case "DELETE_CTA_CLIP": {
+      const currentCta = p.ctaSettings ?? DEFAULT_CTA_SETTINGS;
+      return pushHistory(state, {
+        ...p,
+        ctaSettings: {
+          ...currentCta,
+          clips: currentCta.clips.filter((c) => c.id !== action.id),
+        },
+      });
+    }
+
+    case "ALIGN_TO_VOICEOVER": {
+      const currentCta = p.ctaSettings ?? DEFAULT_CTA_SETTINGS;
+      const nextCta =
+        currentCta.autoPlace !== false
+          ? { ...currentCta, clips: computeStrategicCtaClips(action.scenes) }
+          : currentCta;
       return pushHistory(state, {
         ...p,
         scenes: action.scenes,
         subtitles: action.subtitles,
+        ctaSettings: nextCta,
         voiceSettings: {
           ...p.voiceSettings,
           enabled: false, // Disable browser TTS so imported ElevenLabs/MiniMax MP3 plays cleanly alone
@@ -439,6 +534,7 @@ function editorReducer(state: HistoryState, action: Action): HistoryState {
           silenceCount: action.silenceCount,
         },
       });
+    }
 
     case "CLEAR_IMPORTED_VOICE":
       return pushHistory(state, {
@@ -532,6 +628,12 @@ function editorReducer(state: HistoryState, action: Action): HistoryState {
         cursor += sc.duration;
       });
 
+      const currentCta = p.ctaSettings ?? DEFAULT_CTA_SETTINGS;
+      const nextCta =
+        currentCta.autoPlace !== false
+          ? { ...currentCta, clips: computeStrategicCtaClips(scenes) }
+          : currentCta;
+
       return pushHistory(state, {
         ...p,
         projectName: payload.title,
@@ -539,11 +641,12 @@ function editorReducer(state: HistoryState, action: Action): HistoryState {
         scenes,
         subtitles,
         sfxClips,
+        ctaSettings: nextCta,
       });
     }
 
     case "RESET_DEMO_PROJECT":
-      return pushHistory(state, createInitialAtlantisProject());
+      return pushHistory(state, withDefaultCta(createInitialAtlantisProject()));
 
     default:
       return state;

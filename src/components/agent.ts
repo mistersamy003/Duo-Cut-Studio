@@ -1,6 +1,9 @@
 // Le curseur de l'assistant : il clique sur les vrais boutons de l'outil
 export type Plan = {
   topics: string[]; format: string; export: boolean;
+  durationMinutes?: number;
+  visualStyle?: string;
+  tone?: string;
   publish: "none" | "private" | "schedule" | "public"; date: string; time: string; everyDays: number;
 };
 export type Control = { paused: boolean; stopped: boolean };
@@ -62,6 +65,13 @@ export async function runPlan(
   reset(); // ne jamais publier l'export de la vidéo précédente
   await click("open-auto", "J'ouvre la création automatique");
   await type("#ai-topic", topic, "J'écris le sujet");
+  if (plan.durationMinutes && plan.durationMinutes > 0) {
+    const durEl = document.querySelector<HTMLSelectElement>('[data-agent="duration"]');
+    if (durEl) {
+      durEl.value = String(Math.min(12, Math.max(1, plan.durationMinutes)));
+      durEl.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
   await click("r" + plan.format, "Je choisis le format " + plan.format);
   await click("gen", "Je lance la génération du script");
   await sleep(1000);

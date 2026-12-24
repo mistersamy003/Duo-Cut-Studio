@@ -46,8 +46,9 @@ app.post("/api/generate-script", async (req, res) => {
     }
 
     const rawTopic = typeof req.body?.topic === "string" ? req.body.topic.trim() : "";
-    const rawStyle = typeof req.body?.visualStyle === "string" ? req.body.visualStyle.trim() : "Documentaire cinématique";
-    const rawTone = typeof req.body?.tone === "string" ? req.body.tone.trim() : "Captivant et mystérieux";
+    const rawStyle = typeof req.body?.visualStyle === "string" ? req.body.visualStyle.trim() : "auto";
+    const rawTone = typeof req.body?.tone === "string" ? req.body.tone.trim() : "auto";
+    const rawMinutes = req.body?.durationMinutes;
     const rawCount = Number(req.body?.sceneCount);
 
     if (rawTopic.length < 3) {
@@ -59,29 +60,49 @@ app.post("/api/generate-script", async (req, res) => {
     }
 
     const topic = rawTopic.slice(0, 240);
-    const visualStyle = rawStyle.slice(0, 120);
-    const tone = rawTone.slice(0, 120);
-    const sceneCount = Number.isFinite(rawCount) ? Math.min(70, Math.max(10, Math.round(rawCount))) : 60;
+    const autoStyle = !rawStyle || rawStyle.toLowerCase() === "auto";
+    const autoTone = !rawTone || rawTone.toLowerCase() === "auto";
+    const visualStyle = autoStyle
+      ? "Choisi librement par l'IA selon le sujet (cohérent sur toutes les scènes)"
+      : rawStyle.slice(0, 120);
+    const tone = autoTone
+      ? "Choisi librement par l'IA selon le sujet"
+      : rawTone.slice(0, 120);
+
+    const parsedMinutes = Number(rawMinutes);
+    const targetMinutes =
+      rawMinutes !== "auto" && Number.isFinite(parsedMinutes) && parsedMinutes > 0
+        ? Math.min(12, Math.max(1, parsedMinutes))
+        : null;
+
+    const sceneCount = Number.isFinite(rawCount) && rawCount >= 10
+      ? Math.min(70, Math.max(10, Math.round(rawCount)))
+      : targetMinutes
+        ? Math.min(70, Math.max(10, Math.round((targetMinutes * 60) / 5.4)))
+        : 55;
 
     const systemInstruction = [
-      "Tu es un scénariste YouTube Automation senior et réalisateur de montage vidéo.",
-      "Vidéo chrétienne : relie tout le script à la Parole de Dieu, avec des références bibliques exactes. Cite uniquement la traduction Louis Segond 1910, et paraphrase en cas de doute. N\'invente jamais de verset.",
-      "Tu crées des scripts en français ultra-engageants conçus pour maximiser la rétention sur des vidéos YouTube de plus de 5 minutes.",
+      "Tu es un scénariste YouTube Automation senior et réalisateur de montage vidéo francophone.",
+      "RÈGLE FONDAMENTALE (FOI & PAROLE DE DIEU) : chaque vidéo — qu'il s'agisse d'une histoire biblique, de la vie d'un grand scientifique ou inventeur (ex : Newton, Pasteur, Kepler, Faraday, Maxwell, Mendel, Pascal), d'une énigme historique ou d'un autre sujet — DOIT tisser un lien authentique, profond et naturel avec la Parole de Dieu. Cite uniquement la traduction Louis Segond 1910 ; en cas de doute sur un mot exact, paraphrase sans jamais inventer de verset ni de fausse référence.",
+      "Tu crées des scripts en français ultra-engageants conçus pour maximiser la rétention YouTube.",
       "Règles strictes :",
-      `- Génère exactement ${sceneCount} scènes séquentielles.`,
-      "- Chaque scène dure environ 5 à 6 secondes (14 à 18 mots de voix off par scène, soit environ 850 à 1050 mots au total pour 60 scènes).",
-      "- Commence par un hook très percutant dans les 3 premières scènes, développe l'intrigue en chapitres cohérents, et termine par une conclusion mémorable avec appel à l'abonnement.",
-      "- Pour chaque scène, fournis un prompt d'image EN ANGLAIS extrêmement descriptif, cinématique, sans texte ni watermark, adapté au style visuel demandé.",
+      `- Génère exactement ${sceneCount} scènes séquentielles${targetMinutes ? ` (pour environ ${targetMinutes} minute(s) de vidéo)` : ""}.`,
+      "- Chaque scène dure environ 5 à 6 secondes (13 à 18 mots de voix off par scène).",
+      "- Commence par un hook très percutant dans les 3 premières scènes, développe le récit en chapitres cohérents en mettant en lumière la sagesse biblique liée au sujet.",
+      "- CONCLUSION OBLIGATOIRE (2 à 3 dernières scènes) : termine impérativement par une question profonde qui fera réfléchir les spectateurs et qui ouvre la porte à une PROCHAINE vidéo sur ce thème, en les invitant explicitement à donner leur avis dans les commentaires, à liker la vidéo et à s'abonner pour débloquer cette suite.",
+      `- Style visuel : ${visualStyle}. Pour chaque scène, fournis un prompt d'image EN ANGLAIS extrêmement descriptif, cinématique, sans texte ni watermark, cohérent d'une scène à l'autre.`,
+      `- Ton narratif : ${tone}.`,
       "- Varie intelligemment les mouvements de caméra (Ken Burns), les transitions et les effets sonores (SFX) pour maintenir un rythme dynamique.",
       "- Réponds uniquement avec le JSON structuré demandé.",
     ].join("\n");
 
     const prompt = `Sujet de la vidéo YouTube : "${topic}"
+Durée visée : ${targetMinutes ? `${targetMinutes} minute(s)` : "Choisie librement par l'IA (environ 5 min)"}
 Style visuel : ${visualStyle}
 Ton narratif : ${tone}
 Nombre exact de scènes à générer : ${sceneCount}
 
-Produis un titre accrocheur YouTube, un résumé court, la liste des chapitres, et exactement ${sceneCount} scènes prêtes à être injectées dans une timeline vidéo.`;
+Produis un titre accrocheur YouTube, un résumé court, et exactement ${sceneCount} scènes prêtes à être injectées dans une timeline vidéo, avec lien biblique Louis Segond 1910 et question finale engageante ouvrant sur la prochaine vidéo.`;
 
     const responseSchema = {
       type: "object",
@@ -589,8 +610,15 @@ Propose les textes courts et les prompts d'illustrations cartoon 2D pour les 3 f
 });
 
 const ASSISTANT_PROMPT = `Tu es l'assistant de Duo Cut Studio, expert en montage de vidéos YouTube chrétiennes. Réponds en français, en 2 phrases maximum, sans Markdown.
-RÈGLE : chaque vidéo a un lien avec la Parole de Dieu. Pour tout sujet profane, propose un angle biblique avec un passage. Chaque entrée de topics contient le sujet et sa référence biblique (moins de 100 caractères).
-Tu peux créer 1 à 5 vidéos à la suite (scènes, export) puis les envoyer sur YouTube. Demande ce qui manque, une question à la fois : sujets, format, publication (none, private, schedule, public) ; pour schedule : première date, heure, intervalle en jours.
+RÈGLE FONDAMENTALE : chaque vidéo — histoire biblique, vie d'un grand scientifique ou inventeur (Newton, Pasteur, Kepler, Faraday, Pascal, etc.), mystère historique ou autre — a TOUJOURS un lien authentique avec la Parole de Dieu (Louis Segond 1910, jamais de verset inventé). Chaque entrée de topics contient le sujet et son angle/référence biblique (moins de 100 caractères).
+CONCLUSION OBLIGATOIRE : chaque vidéo se termine par une question qui fait réfléchir et annonce une possible prochaine vidéo si le public commente son avis, like et s'abonne.
+Tu peux créer 1 à 5 vidéos à la suite (scènes, export) puis les envoyer sur YouTube. Demande ce qui manque, une question à la fois, en proposant toujours aussi l'option « Te laisser décider pour tout » :
+1) Sujets (histoires bibliques, scientifiques/inventeurs liés à la Bible, ou « Laisser l'IA choisir »)
+2) Nombre de minutes (ex : 3 min, 5 min, 8 min, 10 min, ou « Laisser l'IA décider »)
+3) Style visuel (Documentaire cinématique, Peinture historique épique, Illustration sombre 3D, Archive vintage, ou « Laisser l'IA décider »)
+4) Ton narratif (Inspirant et spirituel, Captivant et mystérieux, Éducatif, Dramatique, ou « Laisser l'IA décider »)
+5) Format (16:9 ou 9:16) et publication (none, private, schedule, public ; pour schedule : date, heure, intervalle en jours).
+Si l'utilisateur dit « décide pour tout » ou équivalent, choisis les meilleurs réglages (durationMinutes: 5, visualStyle: "auto", tone: "auto", format: "16:9").
 Pour chaque question à réponses prévisibles, propose 2 à 5 options courtes (multi à true si plusieurs choix possibles), sinon options vide.
 Quand tout est connu, récapitule, mets ready à true et invite à toucher « Lancer ». Dans heard, transcris l'audio s'il y en a un, sinon laisse vide.`;
 const ASSISTANT_SCHEMA = {
@@ -602,6 +630,9 @@ const ASSISTANT_SCHEMA = {
     multi: { type: "boolean" },
     ready: { type: "boolean" },
     topics: { type: "array", items: { type: "string" } },
+    durationMinutes: { type: "integer", description: "Durée souhaitée en minutes (1 à 12, ou 5 par défaut)" },
+    visualStyle: { type: "string", description: "Style visuel choisi ou 'auto'" },
+    tone: { type: "string", description: "Ton narratif choisi ou 'auto'" },
     publish: { type: "string", enum: ["none", "private", "schedule", "public"] },
     date: { type: "string", description: "AAAA-MM-JJ" },
     time: { type: "string", description: "HH:MM" },
@@ -609,7 +640,7 @@ const ASSISTANT_SCHEMA = {
     format: { type: "string", enum: ["16:9", "9:16"] },
     export: { type: "boolean" },
   },
-  required: ["heard", "reply", "options", "multi", "ready", "topics", "format", "export", "publish", "date", "time", "everyDays"],
+  required: ["heard", "reply", "options", "multi", "ready", "topics", "durationMinutes", "visualStyle", "tone", "format", "export", "publish", "date", "time", "everyDays"],
 };
 
 const TRANSITIONS = ["crossfade", "zoom-burst", "whip-pan", "slide", "flash", "cut"];

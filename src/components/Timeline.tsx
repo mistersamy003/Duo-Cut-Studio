@@ -1,5 +1,6 @@
 import React, { useMemo, useRef } from "react";
 import {
+  BellRing,
   Captions,
   Film,
   Magnet,
@@ -356,6 +357,34 @@ export const Timeline: React.FC = () => {
                   <span className="w-px h-2 bg-[#34343F]" />
                 </div>
               ))}
+              {project.ctaSettings?.enabled &&
+                project.ctaSettings.clips.map((clip) => {
+                  const accent = project.ctaSettings?.accentColor || "#EF4444";
+                  return (
+                    <button
+                      key={clip.id}
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCurrentTime(clip.startTime);
+                        setLeftTab("cta");
+                        showToast(`Bouton « Liker & S'abonner » (${clip.label}) à ${clip.startTime.toFixed(1)}s`);
+                      }}
+                      style={{
+                        left: clip.startTime * timelineZoom,
+                        width: Math.max(18, clip.duration * timelineZoom),
+                        backgroundColor: `${accent}33`,
+                        borderColor: accent,
+                      }}
+                      title={`Liker & S'abonner · ${clip.label} (${formatRulerTime(clip.startTime)})`}
+                      className="absolute bottom-0.5 h-3.5 rounded-sm border flex items-center gap-0.5 px-1 text-[8px] font-bold text-white whitespace-nowrap overflow-hidden hover:brightness-125 transition z-[4]"
+                    >
+                      <BellRing className="w-2.5 h-2.5 shrink-0" />
+                      <span className="truncate">{clip.label}</span>
+                    </button>
+                  );
+                })}
             </div>
 
             {/* Track 1: Subtitles */}

@@ -14,11 +14,23 @@ import { generateLocalDemoScript } from "../engine/demoGenerator";
 import { formatRulerTime } from "../engine/canvasRenderer";
 
 const TOPIC_IDEAS = [
-  "Les mystères de l'Atlantide",
-  "Pourquoi l'Empire Romain s'est effondré",
-  "Les 7 secrets de la psychologie humaine",
-  "L'histoire cachée de la conquête de Mars",
+  "David et Goliath : la foi face au géant",
+  "Isaac Newton et sa foi en la Parole de Dieu",
+  "Louis Pasteur : la science révèle-t-elle un Créateur ?",
+  "L'arche de Noé : récit biblique et leçon pour aujourd'hui",
+  "Johannes Kepler : lire les pensées de Dieu dans les étoiles",
+  "Daniel dans la fosse aux lions : rester fidèle sous pression",
 ];
+
+const TONE_OPTIONS = [
+  "Inspirant et spirituel",
+  "Captivant et mystérieux",
+  "Éducatif et pédagogique",
+  "Dramatique et cinématique",
+  "Dynamique et rythmé",
+];
+
+const DURATION_CHOICES = [1, 3, 5, 6, 8, 10, 12];
 
 export const AutoVideoModal: React.FC = () => {
   const {
@@ -31,10 +43,11 @@ export const AutoVideoModal: React.FC = () => {
     showToast,
   } = useEditor();
 
-  const [topic, setTopic] = useState("Les mystères de l'Atlantide");
-  const [visualStyle, setVisualStyle] = useState(VISUAL_STYLES[0].id);
-  const [tone, setTone] = useState("Captivant et mystérieux");
-  const [sceneCount, setSceneCount] = useState(60);
+  const [topic, setTopic] = useState("Isaac Newton et sa foi en la Parole de Dieu");
+  const [letAiDecideAll, setLetAiDecideAll] = useState(false);
+  const [durationMinutes, setDurationMinutes] = useState<number>(5);
+  const [visualStyle, setVisualStyle] = useState<string>(VISUAL_STYLES[0].id);
+  const [tone, setTone] = useState<string>("Inspirant et spirituel");
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>(project.aspectRatio);
   const [usePollinations, setUsePollinations] = useState(true);
 
@@ -43,6 +56,8 @@ export const AutoVideoModal: React.FC = () => {
   const [previewResult, setPreviewResult] = useState<GeneratedScriptResponse | null>(null);
 
   if (!autoModalOpen) return null;
+
+  const computedSceneCount = Math.min(70, Math.max(10, Math.round((durationMinutes * 60) / 5.4)));
 
   const handleGenerateWithGemini = async () => {
     if (topic.trim().length < 3) {
@@ -59,9 +74,10 @@ export const AutoVideoModal: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           topic: topic.trim(),
-          visualStyle,
-          tone,
-          sceneCount,
+          visualStyle: letAiDecideAll ? "auto" : visualStyle,
+          tone: letAiDecideAll ? "auto" : tone,
+          durationMinutes: letAiDecideAll ? "auto" : durationMinutes,
+          sceneCount: letAiDecideAll ? undefined : computedSceneCount,
         }),
       });
       const data = await res.json();
@@ -83,7 +99,11 @@ export const AutoVideoModal: React.FC = () => {
 
   const handleGenerateLocalDemo = () => {
     setErrorMsg(null);
-    const local = generateLocalDemoScript(topic, visualStyle, sceneCount);
+    const local = generateLocalDemoScript(
+      topic,
+      letAiDecideAll ? "auto" : visualStyle,
+      letAiDecideAll ? 55 : computedSceneCount
+    );
     setPreviewResult(local);
   };
 
@@ -98,7 +118,7 @@ export const AutoVideoModal: React.FC = () => {
     setCurrentTime(0);
     setSelected(null);
     setAutoModalOpen(false);
-    showToast(`${previewResult.scenes.length} scènes injectées dans la timeline !`);
+    showToast(`${previewResult.scenes.length} scènes injectées + boutons Liker & S'abonner placés !`);
   };
 
   const totalPreviewWords = previewResult
@@ -118,16 +138,16 @@ export const AutoVideoModal: React.FC = () => {
       aria-modal="true"
       aria-labelledby="auto-video-title"
     >
-      <div className="w-full max-w-3xl max-h-[90vh] bg-[#18181C] border border-[#2C2C36] rounded-xl flex flex-col overflow-hidden animate-modal-enter">
+      <div className="w-full max-w-3xl max-h-[92dvh] bg-[#18181C] border border-[#2C2C36] rounded-xl flex flex-col overflow-hidden animate-modal-enter">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-[#27272A] flex items-center justify-between gap-4 shrink-0">
+        <div className="px-5 sm:px-6 py-4 border-b border-[#27272A] flex items-center justify-between gap-4 shrink-0">
           <div>
             <h2 id="auto-video-title" className="text-base font-bold text-white flex items-center gap-2">
               <Wand2 className="w-4 h-4 text-[#7C5CFF]" />
-              Création Automatique YouTube (5+ minutes)
+              Création Automatique YouTube
             </h2>
             <p className="text-xs text-[#9A9AA6] mt-0.5">
-              Script 850–1000 mots découpé en 50 à 70 scènes avec prompts visuels, Ken Burns, transitions et SFX.
+              Histoires bibliques, grands scientifiques/inventeurs reliés à la Parole de Dieu (Louis Segond 1910) et question finale pour la suite.
             </p>
           </div>
           <button
@@ -141,18 +161,18 @@ export const AutoVideoModal: React.FC = () => {
         </div>
 
         {/* Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-5">
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-5">
           {/* Topic input */}
           <div className="space-y-2">
             <label htmlFor="ai-topic" className="text-xs font-semibold text-[#E4E4E7] block">
-              Sujet de votre vidéo
+              Sujet de votre vidéo (bibliques, scientifiques, inventeurs…)
             </label>
             <input
               id="ai-topic"
               type="text"
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
-              placeholder="Ex : Les mystères de l'Atlantide"
+              placeholder="Ex : Isaac Newton et sa foi en la Parole de Dieu"
               className="w-full bg-[#111115] border border-[#2F2F39] focus:border-[#7C5CFF] rounded-lg px-3.5 py-2.5 text-sm text-white outline-none transition-colors"
             />
             <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -169,15 +189,42 @@ export const AutoVideoModal: React.FC = () => {
             </div>
           </div>
 
+          {/* Let AI decide everything toggle */}
+          <label
+            className={`flex items-center justify-between gap-3 p-3.5 rounded-lg border cursor-pointer transition-colors ${
+              letAiDecideAll
+                ? "bg-[#221F36] border-[#7C5CFF]"
+                : "bg-[#121216] border-[#27272A] hover:border-[#3A3A48]"
+            }`}
+          >
+            <div className="text-xs">
+              <p className="font-semibold text-white flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#A78BFA]" />
+                Laisser l&apos;IA décider pour tout
+              </p>
+              <p className="text-[#9A9AA6] mt-0.5">
+                Gemini choisit automatiquement la durée idéale, le style visuel et le ton adaptés à votre sujet.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={letAiDecideAll}
+              onChange={(e) => setLetAiDecideAll(e.target.checked)}
+              className="accent-[#7C5CFF] w-4 h-4 shrink-0"
+            />
+          </label>
+
           {/* Options Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[#E4E4E7] block">Style visuel</label>
+            <div className={`space-y-1.5 transition-opacity ${letAiDecideAll ? "opacity-50 pointer-events-none" : ""}`}>
+              <label className="text-xs font-semibold text-[#E4E4E7] block">Style visuel souhaité</label>
               <select
                 value={visualStyle}
                 onChange={(e) => setVisualStyle(e.target.value)}
+                data-agent="visual-style"
                 className="w-full bg-[#111115] border border-[#2F2F39] rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#7C5CFF]"
               >
+                <option value="auto">Laisser l&apos;IA choisir le meilleur style</option>
                 {VISUAL_STYLES.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.label}
@@ -186,36 +233,45 @@ export const AutoVideoModal: React.FC = () => {
               </select>
             </div>
 
-            <div className="space-y-1.5">
+            <div className={`space-y-1.5 transition-opacity ${letAiDecideAll ? "opacity-50 pointer-events-none" : ""}`}>
               <label className="text-xs font-semibold text-[#E4E4E7] block">Ton narratif</label>
               <select
                 value={tone}
                 onChange={(e) => setTone(e.target.value)}
+                data-agent="tone"
                 className="w-full bg-[#111115] border border-[#2F2F39] rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#7C5CFF]"
               >
-                <option>Captivant et mystérieux</option>
-                <option>Éducatif et pédagogique</option>
-                <option>Dramatique et cinématique</option>
-                <option>Dynamique et rythmé</option>
+                <option value="auto">Laisser l&apos;IA choisir le ton</option>
+                {TONE_OPTIONS.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
               </select>
             </div>
 
-            <div className="space-y-1.5">
+            <div className={`space-y-1.5 transition-opacity ${letAiDecideAll ? "opacity-50 pointer-events-none" : ""}`}>
               <div className="flex justify-between text-xs">
-                <span className="font-semibold text-[#E4E4E7]">Nombre de scènes (~5s / plan)</span>
+                <label htmlFor="ai-duration" className="font-semibold text-[#E4E4E7]">
+                  Durée souhaitée
+                </label>
                 <span className="font-mono-time text-[#A78BFA]">
-                  {sceneCount} scènes (~{Math.round((sceneCount * 5.4) / 60)} min)
+                  {durationMinutes} min (~{computedSceneCount} scènes)
                 </span>
               </div>
-              <input
-                type="range"
-                min={15}
-                max={70}
-                step={5}
-                value={sceneCount}
-                onChange={(e) => setSceneCount(Number(e.target.value))}
-                className="studio-slider w-full mt-2"
-              />
+              <select
+                id="ai-duration"
+                data-agent="duration"
+                value={durationMinutes}
+                onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                className="w-full bg-[#111115] border border-[#2F2F39] rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#7C5CFF]"
+              >
+                {DURATION_CHOICES.map((m) => (
+                  <option key={m} value={m}>
+                    {m} minute{m > 1 ? "s" : ""} (~{Math.min(70, Math.max(10, Math.round((m * 60) / 5.4)))} scènes)
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="space-y-1.5">
@@ -223,7 +279,8 @@ export const AutoVideoModal: React.FC = () => {
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  data-agent="r16:9" onClick={() => setAspectRatio("16:9")}
+                  data-agent="r16:9"
+                  onClick={() => setAspectRatio("16:9")}
                   className={`py-2 rounded-lg text-xs font-medium border transition-colors ${
                     aspectRatio === "16:9"
                       ? "bg-[#242136] border-[#7C5CFF] text-white"
@@ -234,7 +291,8 @@ export const AutoVideoModal: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  data-agent="r9:16" onClick={() => setAspectRatio("9:16")}
+                  data-agent="r9:16"
+                  onClick={() => setAspectRatio("9:16")}
                   className={`py-2 rounded-lg text-xs font-medium border transition-colors ${
                     aspectRatio === "9:16"
                       ? "bg-[#242136] border-[#7C5CFF] text-white"
@@ -262,13 +320,18 @@ export const AutoVideoModal: React.FC = () => {
             </div>
           </label>
 
+          <p className="text-[11px] text-[#A1A1AA] bg-[#14141A] border border-[#27272A] rounded-lg px-3.5 py-2.5 leading-relaxed">
+            Chaque script intègre automatiquement un lien avec la <strong className="text-white">Parole de Dieu (Louis Segond 1910)</strong> et se termine par une <strong className="text-white">question de réflexion</strong> annonçant une suite si les spectateurs commentent, likent et s&apos;abonnent. Les animations <strong className="text-white">Liker &amp; S&apos;abonner</strong> sont ensuite placées aux moments clés.
+          </p>
+
           {/* Action Buttons */}
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              data-agent="gen" onClick={handleGenerateWithGemini}
+              data-agent="gen"
+              onClick={handleGenerateWithGemini}
               disabled={loading}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold text-white bg-gradient-to-r from-[#7C5CFF] to-[#3B82F6] hover:brightness-110 disabled:opacity-60 transition-all"
+              className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold text-white bg-gradient-to-r from-[#7C5CFF] to-[#3B82F6] hover:brightness-110 disabled:opacity-60 transition-all whitespace-nowrap"
             >
               {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
               {loading ? "Rédaction IA en cours…" : "Générer avec Gemini"}
@@ -278,9 +341,9 @@ export const AutoVideoModal: React.FC = () => {
               type="button"
               onClick={handleGenerateLocalDemo}
               disabled={loading}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-medium text-[#E4E4E7] bg-[#24242D] hover:bg-[#2E2E3A] border border-[#343440] transition-colors"
+              className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-medium text-[#E4E4E7] bg-[#24242D] hover:bg-[#2E2E3A] border border-[#343440] transition-colors whitespace-nowrap"
             >
-              Modèle local instantané ({sceneCount} scènes)
+              Modèle local instantané ({letAiDecideAll ? 55 : computedSceneCount} scènes)
             </button>
           </div>
 
@@ -357,7 +420,8 @@ export const AutoVideoModal: React.FC = () => {
           </button>
           <button
             type="button"
-            data-agent="inject" onClick={handleInject}
+            data-agent="inject"
+            onClick={handleInject}
             disabled={!previewResult}
             className="px-5 py-2 rounded-lg text-xs font-semibold bg-[#F4F4F6] text-[#0F0F12] hover:bg-white disabled:opacity-35 transition-colors"
           >

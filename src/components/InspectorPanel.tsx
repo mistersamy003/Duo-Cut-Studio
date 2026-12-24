@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Copy,
   ImagePlus,
@@ -63,6 +63,25 @@ export const InspectorPanel: React.FC<{ onClose?: () => void }> = ({ onClose }) 
     selected?.kind === "subtitle" ? project.subtitles.find((s) => s.id === selected.id) : null;
   const selectedSfx =
     selected?.kind === "sfx" ? project.sfxClips.find((s) => s.id === selected.id) : null;
+
+  const [isPreviewingSfx, setIsPreviewingSfx] = useState(false);
+  const sfxPreviewTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setIsPreviewingSfx(false);
+    if (sfxPreviewTimerRef.current !== null) {
+      window.clearTimeout(sfxPreviewTimerRef.current);
+      sfxPreviewTimerRef.current = null;
+    }
+  }, [selected?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (sfxPreviewTimerRef.current !== null) {
+        window.clearTimeout(sfxPreviewTimerRef.current);
+      }
+    };
+  }, []);
 
   return (
     <aside
@@ -520,11 +539,26 @@ export const InspectorPanel: React.FC<{ onClose?: () => void }> = ({ onClose }) 
 
             <button
               type="button"
-              onClick={() => audioEngine.playSfx(selectedSfx.sfxType, selectedSfx.volume)}
-              className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold bg-[#24242D] hover:bg-[#2F2F3B] text-white border border-[#32323E] transition-colors"
+              onClick={() => {
+                audioEngine.playSfx(selectedSfx.sfxType, selectedSfx.volume);
+                setIsPreviewingSfx(true);
+                if (sfxPreviewTimerRef.current !== null) {
+                  window.clearTimeout(sfxPreviewTimerRef.current);
+                }
+                const ms = Math.max(450, Math.round(selectedSfx.duration * 1000));
+                sfxPreviewTimerRef.current = window.setTimeout(() => {
+                  setIsPreviewingSfx(false);
+                  sfxPreviewTimerRef.current = null;
+                }, ms);
+              }}
+              className={`w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                isPreviewingSfx
+                  ? "bg-[#112230] border-[#38BDF8] text-[#7DD3FC] ring-1 ring-[#38BDF8]/40"
+                  : "bg-[#24242D] hover:bg-[#2F2F3B] text-white border-[#32323E]"
+              }`}
             >
-              <Volume2 className="w-3.5 h-3.5 text-[#38BDF8]" />
-              Pré-écouter le bruitage
+              <Volume2 className={`w-3.5 h-3.5 text-[#38BDF8] ${isPreviewingSfx ? "animate-pulse" : ""}`} />
+              {isPreviewingSfx ? "Écoute en cours…" : "Pré-écouter le bruitage"}
             </button>
           </div>
         )}

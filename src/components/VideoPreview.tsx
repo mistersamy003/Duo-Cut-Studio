@@ -61,6 +61,7 @@ export const VideoPreview: React.FC = () => {
       scenes: project.scenes,
       subtitles: project.subtitles,
       effects: project.globalEffects,
+      ctaSettings: project.ctaSettings,
       currentTime,
     });
   }, [project, currentTime, dims.width, dims.height, mediaVersion]);

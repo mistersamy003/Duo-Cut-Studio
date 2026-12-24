@@ -29,6 +29,7 @@ export type LeftPanelTab =
   | "transitions"
   | "effects"
   | "filters"
+  | "cta"
   | "audio";
 
 export type SelectionRef =
@@ -129,6 +130,36 @@ export interface MusicSettings {
   customAudioName?: string;
 }
 
+export type CtaAnimationStyle = "slide-up" | "pop-bounce" | "glass-pill" | "minimal-bar";
+
+export type CtaPosition = "bottom-center" | "bottom-left" | "bottom-right" | "top-right";
+
+export interface CtaClip {
+  id: string;
+  startTime: number;
+  duration: number;
+  label: string;
+}
+
+export interface CtaOverlaySettings {
+  enabled: boolean;
+  channelName: string;
+  channelHandle: string;
+  avatarUrl?: string;
+  accentColor: string;
+  buttonText: string;
+  subscribedText: string;
+  likeText: string;
+  commentPrompt: string;
+  animationStyle: CtaAnimationStyle;
+  position: CtaPosition;
+  scale: number;
+  autoPlace: boolean;
+  showLike: boolean;
+  showBell: boolean;
+  clips: CtaClip[];
+}
+
 export interface ProjectState {
   projectName: string;
   aspectRatio: AspectRatio;
@@ -142,6 +173,7 @@ export interface ProjectState {
   musicSettings: MusicSettings;
   defaultTransition: TransitionType;
   sfxMuted?: boolean;
+  ctaSettings?: CtaOverlaySettings;
 }
 
 export interface SubtitlePresetConfig {

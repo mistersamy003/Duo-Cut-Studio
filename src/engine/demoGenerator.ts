@@ -23,75 +23,82 @@ const TRANSITIONS: TransitionType[] = ["crossfade", "zoom-burst", "crossfade", "
 const SFX_CYCLE: Array<SfxType | "none"> = ["bass-drop", "none", "whoosh", "none", "none", "pop", "none", "riser", "none", "cinematic-hit"];
 
 /**
- * Generates a structured 50-70 scene YouTube Automation script locally
- * when the user opts for the offline demonstration mode.
+ * Generates a structured YouTube Automation script locally
+ * with a biblical connection (no invented verses) and a thought-provoking
+ * closing question teasing a follow-up video conditioned on comments/likes/subscriptions.
  */
 export function generateLocalDemoScript(
   topic: string,
   visualStyleId: string,
   sceneCount = 60
 ): GeneratedScriptResponse {
-  const cleanTopic = topic.trim() || "Les secrets oubliés de l'Histoire";
-  const styleObj = VISUAL_STYLES.find((s) => s.id === visualStyleId) ?? VISUAL_STYLES[0];
-  const count = Math.min(70, Math.max(12, Math.round(sceneCount)));
+  const cleanTopic = topic.trim() || "David et Goliath : la foi face au géant";
+  const styleObj =
+    visualStyleId === "auto"
+      ? VISUAL_STYLES[0]
+      : VISUAL_STYLES.find((s) => s.id === visualStyleId) ?? VISUAL_STYLES[0];
+  const count = Math.min(70, Math.max(10, Math.round(sceneCount)));
 
   const chapters = [
     { name: "Accroche", templates: [
-      `Et si tout ce qu'on vous a raconté sur ${cleanTopic} n'était que la surface visible de l'iceberg ?`,
-      `Pendant des décennies, ce sujet a intrigué les spécialistes et alimenté les plus grands débats.`,
-      `Aujourd'hui, nous allons décortiquer chaque indice majeur pour comprendre la véritable histoire.`,
-      `Restez attentif jusqu'à la fin : la dernière découverte change totalement la perspective.`,
-      `Plongeons immédiatement dans le premier chapitre de cette enquête fascinante.`,
+      `Et si tout ce qu'on croit savoir sur ${cleanTopic} cachait une leçon spirituelle bouleversante ?`,
+      `À travers l'histoire humaine et les grandes découvertes, une vérité profonde ne cesse de réapparaître.`,
+      `Aujourd'hui, explorons ce récit fascinant sous la lumière de la Parole de Dieu.`,
+      `Restez attentif jusqu'à la fin : une question finale vous invite à décider de la suite.`,
+      `Entrons ensemble dans le premier chapitre de cette histoire inspirante.`,
     ]},
     { name: "Les origines", templates: [
-      `Pour comprendre ${cleanTopic}, il faut revenir très loin en arrière, au cœur des archives les plus anciennes.`,
-      `Les premiers témoignages décrivent un phénomène si singulier qu'il semblait impossible à l'époque.`,
-      `Chaque détail géographique et humain a joué un rôle décisif dans la suite des événements.`,
-      `Des documents rares permettent de reconstituer l'atmosphère exacte de cette période clé.`,
-      `Et pourtant, un élément précis a échappé aux observateurs pendant très longtemps.`,
+      `Pour comprendre ${cleanTopic}, remontons aux circonstances exactes qui ont tout déclenché.`,
+      `Les écrits anciens et historiques révèlent des détails souvent ignorés dans les résumés rapides.`,
+      `Dans la simplicité d'une décision ou d'une observation, la providence divine se manifeste discrètement.`,
+      `Comme le rappelle l'Écriture dans les Proverbes, la sagesse vaut mieux que la force brute.`,
+      `Un tournant silencieux se préparait déjà dans l'ombre de cet événement clé.`,
     ]},
-    { name: "Les indices cachés", templates: [
-      `En croisant plusieurs sources indépendantes, une tendance troublante finit par apparaître.`,
-      `Les dates, les mesures et les récits convergent vers un même point de bascule.`,
-      `Regardez la cohérence de ces traces : rien ne semble vraiment laissé au hasard.`,
-      `Les experts modernes ont utilisé des outils d'analyse inédits pour vérifier ces hypothèses.`,
-      `Ce qu'ils ont mis au jour a surpris même les observateurs les plus sceptiques.`,
+    { name: "Foi & révélations", templates: [
+      `Plus on observe ${cleanTopic}, plus l'ordre et le sens apparaissent derrière le chaos apparent.`,
+      `De nombreux grands savants et témoins de l'histoire ont vu la main du Créateur dans cette harmonie.`,
+      `Les Psaumes affirment que les cieux racontent la gloire de Dieu et l'œuvre de ses mains.`,
+      `Chaque étape de ce récit invite à regarder au-delà de ce que nos yeux perçoivent immédiatement.`,
+      `La persévérance et l'humilité ont souvent transformé l'impossible en témoignage durable.`,
     ]},
     { name: "Le tournant", templates: [
-      `C'est précisément à ce moment-là que le cours de l'histoire autour de ${cleanTopic} s'est accéléré.`,
-      `Une suite de décisions audacieuses et d'imprévus a transformé l'équilibre en quelques instants.`,
-      `Personne n'avait anticipé une telle amplitude ni des conséquences aussi durables.`,
-      `Les récits contemporains témoignent d'une tension croissante impossible à ignorer.`,
-      `Dès lors, plus rien ne pouvait revenir à l'état d'origine.`,
+      `C'est précisément à ce moment décisif autour de ${cleanTopic} que tout a basculé.`,
+      `Face au doute et à l'adversité, la confiance en Dieu reste une ancre inébranlable.`,
+      `Ce passage de l'histoire montre comment un seul acte de foi change des générations entières.`,
+      `Personne n'imaginait alors l'impact immense qu'aurait cette vérité jusqu'à aujourd'hui.`,
+      `Dès cet instant, plus rien n'allait être considéré de la même manière.`,
     ]},
-    { name: "Les théories modernes", templates: [
-      `Aujourd'hui encore, plusieurs explications scientifiques s'affrontent autour de ${cleanTopic}.`,
-      `La première hypothèse privilégie des causes naturelles et mesurables à grande échelle.`,
-      `La seconde met l'accent sur l'ingéniosité humaine et des facteurs culturels sous-estimés.`,
-      `Enfin, une troisième approche combine ces deux lectures avec des découvertes très récentes.`,
-      `Chaque année, la technologie apporte de nouveaux éléments pour affiner le puzzle.`,
+    { name: "Ce que cela nous apprend", templates: [
+      `Que retenir concrètement de ${cleanTopic} pour nos propres défis d'aujourd'hui ?`,
+      `La recherche de la vérité, qu'elle soit scientifique ou historique, nous rapproche de la sagesse biblique.`,
+      `Dans la Parole de Dieu, ceux qui cherchent avec un cœur sincère finissent toujours par trouver.`,
+      `Cette histoire nous encourage à garder courage, discernement et émerveillement.`,
+      `Mais une grande question demeure encore ouverte pour chacun d'entre nous.`,
     ]},
-    { name: "Conclusion", templates: [
-      `Au final, ${cleanTopic} continue de captiver notre imaginaire car tout n'a pas encore été révélé.`,
-      `Cette histoire nous rappelle combien notre compréhension du monde reste en constante évolution.`,
-      `Dites en commentaire quelle hypothèse vous semble la plus convaincante.`,
-      `Abonnez-vous et activez la cloche pour découvrir notre prochaine grande enquête vidéo.`,
-      `Merci d'avoir regardé jusqu'au bout, et à très vite pour un nouveau mystère.`,
+    { name: "Question & Suite", templates: [
+      `Après avoir découvert ${cleanTopic}, comment appliquez-vous cette vérité dans votre vie quotidienne ?`,
+      `Selon vous, qu'est-ce qui a le plus marqué ce récit : la foi, la sagesse ou le courage ?`,
+      `Écrivez votre avis en commentaire : vos réponses guideront directement notre prochaine vidéo sur ce thème !`,
+      `Si ce sujet vous a fait réfléchir, mettez un like et abonnez-vous pour ne pas manquer la suite.`,
+      `Merci d'avoir regardé jusqu'au bout, et que la paix de Dieu vous accompagne jusqu'à notre prochain épisode.`,
     ]},
   ];
 
   const scenes: GeneratedScenePayload[] = [];
   for (let i = 0; i < count; i++) {
-    const chIdx = Math.min(chapters.length - 1, Math.floor((i / count) * chapters.length));
+    const isFinalThree = i >= count - 3;
+    const chIdx = isFinalThree
+      ? chapters.length - 1
+      : Math.min(chapters.length - 2, Math.floor((i / Math.max(1, count - 3)) * (chapters.length - 1)));
     const chapter = chapters[chIdx];
-    const lineIdx = i % chapter.templates.length;
-    const narration = chapter.templates[lineIdx];
+    const lineIdx = isFinalThree ? 2 + (i - (count - 3)) : i % chapter.templates.length;
+    const narration = chapter.templates[Math.min(chapter.templates.length - 1, lineIdx)];
     const angleVariations = [
       "dramatic wide aerial establishing shot",
       "cinematic close-up with shallow depth of field",
       "atmospheric low-angle tracking view",
       "moody medium documentary composition",
-      "sweeping twilight panoramic frame",
+      "sweeping golden hour panoramic frame",
     ];
     const angle = angleVariations[i % angleVariations.length];
 
@@ -109,8 +116,8 @@ export function generateLocalDemoScript(
 
   return {
     source: "local-demo",
-    title: `${cleanTopic} : Ce qu'on ne vous dit jamais`,
-    summary: `Script documentaire structuré en ${count} scènes avec changements visuels toutes les 5 secondes, prêt à être enrichi avec Pollinations.ai et la voix off française.`,
+    title: `${cleanTopic} : Ce que révèle vraiment la Parole de Dieu`,
+    summary: `Script de ${count} scènes relié à la Parole de Dieu et conclu par une question de réflexion invitant aux commentaires, likes et abonnements pour la suite.`,
     scenes,
   };
 }
