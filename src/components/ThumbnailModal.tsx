@@ -5,6 +5,7 @@ import {
   Image as ImageIcon,
   Loader2,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   Upload,
   X,
@@ -12,7 +13,11 @@ import {
 import { useEditor } from "../store/useEditorStore";
 import {
   clearThumbImageCache,
+  getDraggableRects,
   renderYouTubeThumbnail,
+  type HitRect,
+  type ThumbnailDividerStyle,
+  type ThumbnailDragTarget,
   type ThumbnailState,
   type ThumbnailTemplateId,
 } from "../engine/thumbnailRenderer";
@@ -22,9 +27,48 @@ import { formatRulerTime } from "../engine/canvasRenderer";
 
 const TEMPLATE_META: Array<{ id: ThumbnailTemplateId; name: string; subtitle: string }> = [
   { id: "dramatic-hook", name: "Scène Choc + Bulle", subtitle: "Cartoon + sticker blanc" },
-  { id: "dossier-secret", name: "Dossier Secret", subtitle: "Preuve + réaction jaune" },
-  { id: "three-steps", name: "Progression 3 Étapes", subtitle: "Split-screen diagonal" },
+  { id: "dossier-secret", name: "Dossier Secret", subtitle: "Dossier réel + réaction" },
+  { id: "three-steps", name: "Progression 3 Étapes", subtitle: "Séparateurs personnalisés" },
 ];
+
+const DIVIDER_OPTIONS: Array<{ id: ThumbnailDividerStyle; label: string }> = [
+  { id: "torn-paper", label: "Papier déchiré" },
+  { id: "diagonal", label: "Diagonale" },
+  { id: "lightning", label: "Éclair" },
+  { id: "film-strip", label: "Pellicule" },
+  { id: "none", label: "Aucun" },
+];
+
+const DEFAULT_POSITIONS = {
+  stickerX: 0.52,
+  stickerY: 0.84,
+  stickerScale: 1,
+  dossierX: 0.226,
+  dossierY: 0.535,
+  dossierScale: 1,
+  headlineX: 0.56,
+  headlineY: 0.48,
+  headlineScale: 1,
+  step1BadgeX: 0.129,
+  step1BadgeY: 0.064,
+  step2BadgeX: 0.504,
+  step2BadgeY: 0.064,
+  step3BadgeX: 0.844,
+  step3BadgeY: 0.064,
+  step3HeadlineX: 0.834,
+  step3HeadlineY: 0.232,
+  step3HeadlineScale: 1,
+};
+
+function pointInHitRect(px: number, py: number, r: HitRect, pad = 24): boolean {
+  const dx = px - r.cx;
+  const dy = py - r.cy;
+  const cos = Math.cos(-r.rotation);
+  const sin = Math.sin(-r.rotation);
+  const lx = dx * cos - dy * sin;
+  const ly = dx * sin + dy * cos;
+  return Math.abs(lx) <= r.boxW / 2 + pad && Math.abs(ly) <= r.boxH / 2 + pad;
+}
 
 export const ThumbnailModal: React.FC = () => {
   const {
@@ -41,6 +85,22 @@ export const ThumbnailModal: React.FC = () => {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const uploadRef = useRef<HTMLInputElement | null>(null);
+  const dragRef = useRef<{
+    target: ThumbnailDragTarget | null;
+    offsetX: number;
+    offsetY: number;
+    boxW: number;
+    boxH: number;
+  }>({
+    target: null,
+    offsetX: 0,
+    offsetY: 0,
+    boxW: 200,
+    boxH: 80,
+  });
+
+  const [hoverTarget, setHoverTarget] = useState<ThumbnailDragTarget | null>(null);
+  const [draggingTarget, setDraggingTarget] = useState<ThumbnailDragTarget | null>(null);
   const [uploadTarget, setUploadTarget] = useState<"main" | "char" | "s1" | "s2" | "s3">("main");
   const [renderTick, setRenderTick] = useState(0);
   const [generatingConcept, setGeneratingConcept] = useState(false);
@@ -53,6 +113,7 @@ export const ThumbnailModal: React.FC = () => {
     stickerText: "J'AI DIT...",
     stickerBg: "#FFFFFF",
     stickerTextColor: "#09090B",
+    ...DEFAULT_POSITIONS,
     dossierTitle: "DOSSIER\nCONFIDENTIEL :",
     dossierSubtitle: "LE SECRET\nDE L'ATLANTIDE",
     headlineTop: "LE SECRET",
@@ -61,6 +122,7 @@ export const ThumbnailModal: React.FC = () => {
     characterImageUrl: STUDIO_IMAGES.scroll,
     characterPrompt:
       "Shocked expressive 2D cartoon explorer character crying in disbelief, bold black ink outlines, bright flat comic shading, dark warm amber background, YouTube storytime art style, no text",
+    stepDividerStyle: "torn-paper",
     step1Label: "Étape 1",
     step2Label: "Étape 2",
     step3Label: "Étape 3",
@@ -69,9 +131,12 @@ export const ThumbnailModal: React.FC = () => {
     step1ImageUrl: STUDIO_IMAGES.scroll,
     step2ImageUrl: STUDIO_IMAGES.storm,
     step3ImageUrl: STUDIO_IMAGES.hero,
-    step1Prompt: "2D cartoon comic illustration of young scholar reading mysterious ancient map, thick black outlines, vibrant storytime style, no text",
-    step2Prompt: "2D cartoon comic illustration of shocked explorers discovering hidden ancient temple, bold black outlines, vibrant colors, no text",
-    step3Prompt: "2D cartoon comic illustration of triumphant explorer revealing golden sunken city, thick black ink outlines, crisp bright style, no text",
+    step1Prompt:
+      "2D cartoon comic illustration of young scholar reading mysterious ancient map, thick black outlines, vibrant storytime style, no text",
+    step2Prompt:
+      "2D cartoon comic illustration of shocked explorers discovering hidden ancient temple, bold black outlines, vibrant colors, no text",
+    step3Prompt:
+      "2D cartoon comic illustration of triumphant explorer revealing golden sunken city, thick black ink outlines, crisp bright style, no text",
     showDurationPreview: true,
     durationLabel: formatRulerTime(totalDuration),
   }));
@@ -86,14 +151,155 @@ export const ThumbnailModal: React.FC = () => {
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    renderYouTubeThumbnail(ctx, state, () => setRenderTick((t) => t + 1));
-  }, [thumbnailModalOpen, state, renderTick]);
+    renderYouTubeThumbnail(ctx, state, () => setRenderTick((t) => t + 1), {
+      activeTarget: draggingTarget ?? hoverTarget,
+    });
+  }, [thumbnailModalOpen, state, renderTick, hoverTarget, draggingTarget]);
+
+  const clientToCanvas = (clientX: number, clientY: number): { x: number; y: number } | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    return {
+      x: ((clientX - rect.left) / rect.width) * 1280,
+      y: ((clientY - rect.top) / rect.height) * 720,
+    };
+  };
+
+  const findHit = (px: number, py: number): HitRect | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    const rects = getDraggableRects(ctx, state);
+    return rects.find((r) => pointInHitRect(px, py, r, 24)) ?? null;
+  };
+
+  const applyTargetPosition = (
+    target: ThumbnailDragTarget,
+    normX: number,
+    normY: number
+  ) => {
+    setState((prev) => {
+      switch (target) {
+        case "sticker":
+          return { ...prev, stickerX: normX, stickerY: normY };
+        case "dossier-folder":
+          return { ...prev, dossierX: normX, dossierY: normY };
+        case "dossier-headline":
+          return { ...prev, headlineX: normX, headlineY: normY };
+        case "step3-headline":
+          return { ...prev, step3HeadlineX: normX, step3HeadlineY: normY };
+        case "step1-badge":
+          return { ...prev, step1BadgeX: normX, step1BadgeY: normY };
+        case "step2-badge":
+          return { ...prev, step2BadgeX: normX, step2BadgeY: normY };
+        case "step3-badge":
+          return { ...prev, step3BadgeX: normX, step3BadgeY: normY };
+      }
+    });
+  };
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const pt = clientToCanvas(e.clientX, e.clientY);
+    if (!pt) return;
+    const hit = findHit(pt.x, pt.y);
+    if (!hit) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = {
+      target: hit.id,
+      offsetX: pt.x - hit.cx,
+      offsetY: pt.y - hit.cy,
+      boxW: hit.boxW,
+      boxH: hit.boxH,
+    };
+    setDraggingTarget(hit.id);
+    setHoverTarget(hit.id);
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const pt = clientToCanvas(e.clientX, e.clientY);
+    if (!pt) return;
+
+    const drag = dragRef.current;
+    if (drag.target) {
+      e.preventDefault();
+      const halfW = drag.boxW / 2;
+      const halfH = drag.boxH / 2;
+      const nextCx = Math.max(halfW + 10, Math.min(1280 - halfW - 10, pt.x - drag.offsetX));
+      const nextCy = Math.max(halfH + 10, Math.min(720 - halfH - 10, pt.y - drag.offsetY));
+      applyTargetPosition(
+        drag.target,
+        Number((nextCx / 1280).toFixed(4)),
+        Number((nextCy / 720).toFixed(4))
+      );
+      return;
+    }
+
+    if (e.pointerType === "mouse") {
+      const hit = findHit(pt.x, pt.y);
+      setHoverTarget(hit ? hit.id : null);
+    }
+  };
+
+  const endDrag = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (dragRef.current.target) {
+      dragRef.current.target = null;
+      setDraggingTarget(null);
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const resetActiveTemplatePositions = () => {
+    if (state.template === "dramatic-hook") {
+      setState((s) => ({
+        ...s,
+        stickerX: DEFAULT_POSITIONS.stickerX,
+        stickerY: DEFAULT_POSITIONS.stickerY,
+        stickerScale: DEFAULT_POSITIONS.stickerScale,
+      }));
+    } else if (state.template === "dossier-secret") {
+      setState((s) => ({
+        ...s,
+        dossierX: DEFAULT_POSITIONS.dossierX,
+        dossierY: DEFAULT_POSITIONS.dossierY,
+        dossierScale: DEFAULT_POSITIONS.dossierScale,
+        headlineX: DEFAULT_POSITIONS.headlineX,
+        headlineY: DEFAULT_POSITIONS.headlineY,
+        headlineScale: DEFAULT_POSITIONS.headlineScale,
+      }));
+    } else {
+      setState((s) => ({
+        ...s,
+        step1BadgeX: DEFAULT_POSITIONS.step1BadgeX,
+        step1BadgeY: DEFAULT_POSITIONS.step1BadgeY,
+        step2BadgeX: DEFAULT_POSITIONS.step2BadgeX,
+        step2BadgeY: DEFAULT_POSITIONS.step2BadgeY,
+        step3BadgeX: DEFAULT_POSITIONS.step3BadgeX,
+        step3BadgeY: DEFAULT_POSITIONS.step3BadgeY,
+        step3HeadlineX: DEFAULT_POSITIONS.step3HeadlineX,
+        step3HeadlineY: DEFAULT_POSITIONS.step3HeadlineY,
+        step3HeadlineScale: DEFAULT_POSITIONS.step3HeadlineScale,
+      }));
+    }
+    showToast("Positions des textes réinitialisées");
+  };
 
   if (!thumbnailModalOpen) return null;
 
   const generateCartoonImage = (target: "main" | "char" | "s1" | "s2" | "s3", promptOverride?: string) => {
     const seed = Math.floor(Math.random() * 99999);
-    const styleSuffix = "2D cartoon comic illustration, bold black ink outlines, expressive faces, crisp flat colors, YouTube storytime art style, no text, no watermark";
+    const styleSuffix =
+      "2D cartoon comic illustration, bold black ink outlines, expressive faces, crisp flat colors, YouTube storytime art style, no text, no watermark";
 
     if (target === "main") {
       const p = promptOverride || state.mainPrompt;
@@ -144,7 +350,6 @@ export const ThumbnailModal: React.FC = () => {
         body: JSON.stringify({ title: project.projectName, excerpt }),
       });
       if (!res.ok) {
-        // Fallback smart local concept adapted to current project title
         const shortWord = project.projectName.split(/\s+/).slice(-2).join(" ").toUpperCase();
         setState((prev) => ({
           ...prev,
@@ -170,11 +375,11 @@ export const ThumbnailModal: React.FC = () => {
         headlineTop: data.headlineTop || prev.headlineTop,
         headlineBottom: data.headlineBottom || prev.headlineBottom,
         characterPrompt: data.characterPrompt || prev.characterPrompt,
-        step1Label: data.step1Label || prev.step1Label,
-        step2Label: data.step2Label || prev.step2Label,
-        step3Label: data.step3Label || prev.step3Label,
-        step3HeadlineTop: data.step3HeadlineTop || prev.step3HeadlineTop,
-        step3HeadlineBottom: data.step3HeadlineBottom || prev.step3HeadlineBottom,
+        step1Label: data.step1Label !== undefined ? data.step1Label : prev.step1Label,
+        step2Label: data.step2Label !== undefined ? data.step2Label : prev.step2Label,
+        step3Label: data.step3Label !== undefined ? data.step3Label : prev.step3Label,
+        step3HeadlineTop: data.step3HeadlineTop !== undefined ? data.step3HeadlineTop : prev.step3HeadlineTop,
+        step3HeadlineBottom: data.step3HeadlineBottom !== undefined ? data.step3HeadlineBottom : prev.step3HeadlineBottom,
         step1Prompt: data.step1Prompt || prev.step1Prompt,
         step2Prompt: data.step2Prompt || prev.step2Prompt,
         step3Prompt: data.step3Prompt || prev.step3Prompt,
@@ -204,7 +409,7 @@ export const ThumbnailModal: React.FC = () => {
     off.height = 720;
     const ctx = off.getContext("2d");
     if (!ctx) return null;
-    // Always export without the fake YouTube duration badge overlay
+    // Always export without the fake YouTube duration badge or dashed drag outline
     renderYouTubeThumbnail(ctx, { ...state, showDurationPreview: false });
     return new Promise((resolve) => off.toBlob((b) => resolve(b), "image/png", 0.95));
   };
@@ -241,23 +446,30 @@ export const ThumbnailModal: React.FC = () => {
     }
   };
 
+  const dragHint =
+    state.template === "dramatic-hook"
+      ? "Glissez la bulle choc avec la souris, le stylet ou le doigt."
+      : state.template === "dossier-secret"
+      ? "Glissez le dossier ou le titre jaune avec la souris, le stylet ou le doigt."
+      : "Glissez les badges « Étape » ou le titre final avec la souris, le stylet ou le doigt.";
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="thumb-studio-title"
     >
-      <div className="w-full max-w-6xl max-h-[92vh] bg-[#18181C] border border-[#2C2C36] rounded-xl flex flex-col overflow-hidden animate-modal-enter">
+      <div className="w-full max-w-6xl max-h-[94dvh] bg-[#18181C] border border-[#2C2C36] rounded-xl flex flex-col overflow-hidden animate-modal-enter">
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-[#27272A] flex items-center justify-between gap-4 shrink-0">
+        <div className="px-4 sm:px-5 py-3 border-b border-[#27272A] flex items-center justify-between gap-4 shrink-0">
           <div>
             <h2 id="thumb-studio-title" className="text-sm font-bold text-white flex items-center gap-2">
               <ImageIcon className="w-4 h-4 text-[#FACC15]" />
               Studio Miniature YouTube (1280 × 720)
             </h2>
-            <p className="text-xs text-[#9A9AA6] mt-0.5">
-              3 mises en page cartoon virales inspirées de votre capture d&apos;écran : Scène Choc, Dossier Secret et Progression 3 Étapes.
+            <p className="text-[11px] sm:text-xs text-[#9A9AA6] mt-0.5 hidden sm:block">
+              3 mises en page cartoon virales : tous les textes et éléments sont déplaçables directement au doigt, au stylet ou à la souris.
             </p>
           </div>
           <button
@@ -273,24 +485,52 @@ export const ThumbnailModal: React.FC = () => {
         {/* Main split workspace */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
           {/* Left: Live 1280x720 Preview & Template selector */}
-          <div className="flex-1 min-w-0 p-5 bg-[#0F0F12] flex flex-col items-center justify-center gap-4 overflow-y-auto">
+          <div className="flex-1 min-w-0 p-3.5 sm:p-5 bg-[#0F0F12] flex flex-col items-center justify-center gap-3 overflow-y-auto">
             <div className="w-full max-w-[780px] aspect-video rounded-lg overflow-hidden border border-[#2E2E38] shadow-2xl bg-black">
               <canvas
                 ref={canvasRef}
                 width={1280}
                 height={720}
-                className="w-full h-full block object-contain"
+                onPointerDown={handleCanvasPointerDown}
+                onPointerMove={handleCanvasPointerMove}
+                onPointerUp={endDrag}
+                onPointerCancel={endDrag}
+                onPointerLeave={() => {
+                  if (!dragRef.current.target) setHoverTarget(null);
+                }}
+                className={`w-full h-full block object-contain touch-none ${
+                  draggingTarget
+                    ? "cursor-grabbing"
+                    : hoverTarget
+                    ? "cursor-grab"
+                    : "cursor-default"
+                }`}
               />
             </div>
 
-            <div className="w-full max-w-[780px] grid grid-cols-3 gap-2.5">
+            <div className="w-full max-w-[780px] flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-[#A78BFA] truncate">{dragHint}</span>
+              <button
+                type="button"
+                onClick={resetActiveTemplatePositions}
+                className="flex items-center gap-1 text-[#A1A1AA] hover:text-white whitespace-nowrap shrink-0 transition-colors"
+              >
+                <RotateCcw className="w-3 h-3" /> Recentrer
+              </button>
+            </div>
+
+            <div className="w-full max-w-[780px] grid grid-cols-1 sm:grid-cols-3 gap-2">
               {TEMPLATE_META.map((t) => {
                 const active = state.template === t.id;
                 return (
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => setState((s) => ({ ...s, template: t.id }))}
+                    onClick={() => {
+                      setHoverTarget(null);
+                      setDraggingTarget(null);
+                      setState((s) => ({ ...s, template: t.id }));
+                    }}
                     className={`p-2.5 rounded-lg border text-left transition-colors ${
                       active
                         ? "bg-[#221F33] border-[#7C5CFF] text-white"
@@ -356,6 +596,24 @@ export const ThumbnailModal: React.FC = () => {
                     value={state.stickerText}
                     onChange={(e) => setState((s) => ({ ...s, stickerText: e.target.value }))}
                     className="w-full bg-[#111115] border border-[#2C2C35] rounded-md px-3 py-2 text-xs text-white outline-none focus:border-[#7C5CFF]"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-[#A1A1AA]">Taille de la bulle</span>
+                    <span className="font-mono-time text-white">
+                      {Math.round(state.stickerScale * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={60}
+                    max={140}
+                    value={Math.round(state.stickerScale * 100)}
+                    onChange={(e) =>
+                      setState((s) => ({ ...s, stickerScale: Number(e.target.value) / 100 }))
+                    }
+                    className="studio-slider w-full"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -449,6 +707,40 @@ export const ThumbnailModal: React.FC = () => {
                     />
                   </div>
                 </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[#A1A1AA]">Taille titre</span>
+                      <span className="font-mono-time text-white">{Math.round(state.headlineScale * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={60}
+                      max={140}
+                      value={Math.round(state.headlineScale * 100)}
+                      onChange={(e) =>
+                        setState((s) => ({ ...s, headlineScale: Number(e.target.value) / 100 }))
+                      }
+                      className="studio-slider w-full"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[#A1A1AA]">Taille dossier</span>
+                      <span className="font-mono-time text-white">{Math.round(state.dossierScale * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={65}
+                      max={130}
+                      value={Math.round(state.dossierScale * 100)}
+                      onChange={(e) =>
+                        setState((s) => ({ ...s, dossierScale: Number(e.target.value) / 100 }))
+                      }
+                      className="studio-slider w-full"
+                    />
+                  </div>
+                </div>
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-[#E4E4E7] block">Personnage choqué (prompt)</label>
                   <textarea
@@ -482,20 +774,66 @@ export const ThumbnailModal: React.FC = () => {
 
             {state.template === "three-steps" && (
               <>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[#E4E4E7] block">
+                    Style de séparateur
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {DIVIDER_OPTIONS.map((opt) => {
+                      const active = state.stepDividerStyle === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setState((s) => ({ ...s, stepDividerStyle: opt.id }))
+                          }
+                          className={`px-2 py-1.5 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                            active
+                              ? "bg-[#221F33] border-[#7C5CFF] text-white"
+                              : "bg-[#111115] border-[#2C2C35] text-[#A1A1AA] hover:text-white hover:border-[#4A4A58]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     type="text"
                     value={state.step3HeadlineTop}
                     onChange={(e) => setState((s) => ({ ...s, step3HeadlineTop: e.target.value }))}
-                    placeholder="Titre haut"
+                    placeholder="Titre haut (vide = masqué)"
                     className="bg-[#111115] border border-[#2C2C35] rounded-md px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#7C5CFF]"
                   />
                   <input
                     type="text"
                     value={state.step3HeadlineBottom}
                     onChange={(e) => setState((s) => ({ ...s, step3HeadlineBottom: e.target.value }))}
-                    placeholder="Titre jaune"
+                    placeholder="Titre jaune (vide = masqué)"
                     className="bg-[#111115] border border-[#2C2C35] rounded-md px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#7C5CFF]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-[#A1A1AA]">Taille du titre final</span>
+                    <span className="font-mono-time text-white">
+                      {Math.round(state.step3HeadlineScale * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={60}
+                    max={140}
+                    value={Math.round(state.step3HeadlineScale * 100)}
+                    onChange={(e) =>
+                      setState((s) => ({ ...s, step3HeadlineScale: Number(e.target.value) / 100 }))
+                    }
+                    className="studio-slider w-full"
                   />
                 </div>
 
@@ -512,7 +850,8 @@ export const ThumbnailModal: React.FC = () => {
                         type="text"
                         value={panel.label}
                         onChange={(e) => panel.setLabel(e.target.value)}
-                        className="w-28 bg-[#18181D] border border-[#2F2F39] rounded px-2 py-1 text-[11px] font-semibold text-white outline-none"
+                        placeholder={`Étape ${idx + 1} (vide = masqué)`}
+                        className="w-36 bg-[#18181D] border border-[#2F2F39] rounded px-2 py-1 text-[11px] font-semibold text-white outline-none placeholder:text-[#71717A] placeholder:font-normal"
                       />
                       <div className="flex gap-1">
                         <button
@@ -548,7 +887,7 @@ export const ThumbnailModal: React.FC = () => {
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-[#27272A] bg-[#141418] flex items-center justify-end gap-2.5 shrink-0">
+        <div className="px-4 sm:px-5 py-3 border-t border-[#27272A] bg-[#141418] flex items-center justify-end gap-2.5 shrink-0">
           <button
             type="button"
             onClick={handleDownloadPng}

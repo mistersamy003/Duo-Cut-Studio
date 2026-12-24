@@ -91,12 +91,25 @@ export async function exportProjectVideo(options: ExportOptions): Promise<Export
     }
   };
 
-  // Start background music during export so the audio track is captured
+  // Start background music & imported voiceover during export so both are captured
+  audioEngine.setTrackMutes({
+    voice: Boolean(project.voiceSettings.muted),
+    music: Boolean(project.musicSettings.muted),
+    sfx: Boolean(project.sfxMuted),
+  });
   if (project.musicSettings.trackId !== "none" || project.musicSettings.customAudioUrl) {
     audioEngine.startMusic(
       project.musicSettings.trackId,
       project.musicSettings.volume,
       project.musicSettings.customAudioUrl
+    );
+  }
+  if (project.voiceSettings.importedAudioUrl) {
+    audioEngine.startVoiceoverTrack(
+      project.voiceSettings.importedAudioUrl,
+      rangeStart,
+      project.voiceSettings.volume,
+      1.0
     );
   }
 
@@ -109,6 +122,7 @@ export async function exportProjectVideo(options: ExportOptions): Promise<Export
     const cleanup = () => {
       cancelAnimationFrame(rafId);
       audioEngine.stopMusic();
+      audioEngine.pauseVoiceoverTrack();
       videoStream.getTracks().forEach((t) => t.stop());
     };
 

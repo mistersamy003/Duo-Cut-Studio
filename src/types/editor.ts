@@ -20,7 +20,14 @@ export type SubtitlePresetId = "hormozi" | "karaoke" | "cinema" | "neon" | "mini
 
 export type EditorTool = "select" | "razor";
 
-export type LeftPanelTab = "ai" | "media" | "subtitles" | "transitions" | "audio";
+export type LeftPanelTab =
+  | "ai"
+  | "media"
+  | "subtitles"
+  | "transitions"
+  | "effects"
+  | "filters"
+  | "audio";
 
 export type SelectionRef =
   | { kind: "scene"; id: string }
@@ -49,6 +56,10 @@ export interface SceneClip {
   brightness: number;
   contrast: number;
   saturation: number;
+  sepia?: number;
+  grayscale?: number;
+  hueRotate?: number;
+  filterId?: string;
 }
 
 export interface SubtitleClip {
@@ -100,11 +111,18 @@ export interface VoiceSettings {
   rate: number;
   pitch: number;
   volume: number;
+  muted?: boolean;
+  importedAudioUrl?: string;
+  importedAudioName?: string;
+  importedAudioDuration?: number;
+  importedWaveform?: number[];
+  silenceCount?: number;
 }
 
 export interface MusicSettings {
   trackId: BgMusicId;
   volume: number;
+  muted?: boolean;
   customAudioUrl?: string;
   customAudioName?: string;
 }
@@ -121,6 +139,7 @@ export interface ProjectState {
   voiceSettings: VoiceSettings;
   musicSettings: MusicSettings;
   defaultTransition: TransitionType;
+  sfxMuted?: boolean;
 }
 
 export interface SubtitlePresetConfig {

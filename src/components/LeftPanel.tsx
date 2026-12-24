@@ -1,19 +1,23 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  ArrowLeftRight,
   Captions,
+  Download,
   FolderOpen,
   ImagePlus,
-  Layers,
   Mic,
   Music,
+  Palette,
   Play,
   Plus,
   RefreshCw,
   Search,
   Sparkles,
+  Square,
   Upload,
   Volume2,
   Wand2,
+  X,
 } from "lucide-react";
 import { useEditor } from "../store/useEditorStore";
 import {
@@ -21,24 +25,104 @@ import {
   MUSIC_CATALOG,
   SFX_CATALOG,
   SUBTITLE_PRESETS,
-  TRANSITION_OPTIONS,
 } from "../data/presets";
-import type { BgMusicId, LeftPanelTab, MediaAsset, TransitionType } from "../types/editor";
+import type { BgMusicId, LeftPanelTab, MediaAsset, SubtitlePresetConfig } from "../types/editor";
 import { audioEngine } from "../engine/audioEngine";
 import { ttsEngine } from "../engine/ttsEngine";
 import { buildPollinationsUrl } from "../engine/demoGenerator";
 import { formatRulerTime } from "../engine/canvasRenderer";
+import { buildSrtContent } from "../engine/audioSplitter";
 import { VoiceStudioTab } from "./VoiceStudioTab";
+import {
+  EffectsGalleryTab,
+  FiltersGalleryTab,
+  TransitionsGalleryTab,
+} from "./EffectsGalleryTab";
 
-const TABS: Array<{ id: LeftPanelTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: "ai", label: "IA & Script", icon: Wand2 },
-  { id: "media", label: "Médias", icon: FolderOpen },
-  { id: "subtitles", label: "Sous-titres", icon: Captions },
-  { id: "transitions", label: "Effets", icon: Layers },
-  { id: "audio", label: "Audio & SFX", icon: Music },
+const SubtitlePresetCard: React.FC<{
+  preset: SubtitlePresetConfig;
+  active: boolean;
+  onApply: () => void;
+}> = ({ preset, active, onApply }) => {
+  const [hovered, setHovered] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(1);
+
+  useEffect(() => {
+    if (!hovered) {
+      setActiveIdx(1);
+      return undefined;
+    }
+    setActiveIdx(0);
+    const id = window.setInterval(() => {
+      setActiveIdx((prev) => (prev + 1) % preset.sampleWords.length);
+    }, 340);
+    return () => window.clearInterval(id);
+  }, [hovered, preset.sampleWords.length]);
+
+  return (
+    <button
+      type="button"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onClick={onApply}
+      className={`w-full p-3 rounded-lg border text-left transition-colors ${
+        active
+          ? "bg-[#201E2E] border-[#7C5CFF]"
+          : "bg-[#131317] border-[#27272A] hover:border-[#4B4670]"
+      }`}
+    >
+      <div className="h-12 rounded bg-[#0A0A0D] flex items-center justify-center gap-1.5 px-2 mb-2 overflow-hidden relative">
+        {preset.sampleWords.map((word, idx) => {
+          const isLit = idx === activeIdx;
+          return (
+            <span
+              key={word}
+              style={{
+                fontFamily: preset.fontFamily,
+                color: isLit ? preset.accentColor : preset.textColor,
+                transform: isLit && hovered ? "scale(1.18)" : "scale(1)",
+                backgroundColor:
+                  isLit && preset.bgColor !== "transparent" ? preset.bgColor : "transparent",
+              }}
+              className={`text-xs sm:text-sm font-extrabold transition-all duration-150 px-0.5 rounded ${
+                preset.uppercase ? "uppercase" : ""
+              }`}
+            >
+              {word}
+            </span>
+          );
+        })}
+        {!hovered && (
+          <span className="absolute right-1.5 bottom-1 text-[9px] text-[#71717A]">
+            Survoler
+          </span>
+        )}
+      </div>
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold text-white">{preset.name}</span>
+        {active && <span className="text-[10px] font-medium text-[#A78BFA]">Actif</span>}
+      </div>
+      <p className="text-[11px] text-[#9A9AA6] mt-0.5 leading-snug">{preset.description}</p>
+    </button>
+  );
+};
+
+const TABS: Array<{
+  id: LeftPanelTab;
+  label: string;
+  shortLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: "ai", label: "IA & Script", shortLabel: "IA", icon: Wand2 },
+  { id: "media", label: "Médias", shortLabel: "Médias", icon: FolderOpen },
+  { id: "subtitles", label: "Sous-titres", shortLabel: "Texte", icon: Captions },
+  { id: "transitions", label: "Transitions", shortLabel: "Transit.", icon: ArrowLeftRight },
+  { id: "effects", label: "Effets visuels", shortLabel: "Effets", icon: Sparkles },
+  { id: "filters", label: "Filtres couleur", shortLabel: "Filtres", icon: Palette },
+  { id: "audio", label: "Audio & SFX", shortLabel: "Audio", icon: Music },
 ];
 
-export const LeftPanel: React.FC = () => {
+export const LeftPanel: React.FC<{ onClose?: () => void }> = ({ onClose }) => {
   const {
     project,
     leftTab,
@@ -57,6 +141,13 @@ export const LeftPanel: React.FC = () => {
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const [brollQuery, setBrollQuery] = useState("");
   const [aiSubTab, setAiSubTab] = useState<"storyboard" | "voice">("storyboard");
+  const [speakingSceneId, setSpeakingSceneId] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      ttsEngine.stop();
+    };
+  }, []);
 
   const handleLocalUpload = (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -109,11 +200,11 @@ export const LeftPanel: React.FC = () => {
 
   return (
     <aside
-      className="w-[330px] xl:w-[356px] shrink-0 bg-[#18181C] border-r border-[#27272A] flex min-h-0 select-none"
+      className="w-[min(360px,92vw)] lg:w-[330px] xl:w-[356px] h-full shrink-0 bg-[#18181C] border-r border-[#27272A] flex min-h-0 select-none"
       aria-label="Médias et outils"
     >
       {/* Vertical Icon Rail */}
-      <nav className="w-[68px] shrink-0 bg-[#131317] border-r border-[#27272A] py-2 flex flex-col items-center gap-1">
+      <nav className="w-[62px] sm:w-[68px] shrink-0 bg-[#131317] border-r border-[#27272A] py-2 flex flex-col items-center gap-1 overflow-y-auto">
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const active = leftTab === tab.id;
@@ -122,15 +213,16 @@ export const LeftPanel: React.FC = () => {
               key={tab.id}
               type="button"
               onClick={() => setLeftTab(tab.id)}
-              className={`w-14 py-2.5 rounded-lg flex flex-col items-center justify-center gap-1 transition-colors ${
+              className={`w-13 sm:w-14 py-2 rounded-lg flex flex-col items-center justify-center gap-1 transition-colors shrink-0 ${
                 active
                   ? "bg-[#22222B] text-[#A78BFA]"
                   : "text-[#9A9AA6] hover:text-white hover:bg-[#1B1B22]"
               }`}
+              title={tab.label}
             >
               <Icon className="w-4 h-4" />
               <span className="text-[10px] font-medium leading-none whitespace-nowrap">
-                {tab.label.split(" ")[0]}
+                {tab.shortLabel}
               </span>
             </button>
           );
@@ -140,15 +232,27 @@ export const LeftPanel: React.FC = () => {
       {/* Active Drawer Content */}
       <div className="flex-1 min-w-0 flex flex-col min-h-0">
         {/* Drawer Header */}
-        <div className="h-11 shrink-0 px-4 border-b border-[#27272A] flex items-center justify-between">
-          <h2 className="text-xs font-semibold text-white">
+        <div className="h-11 shrink-0 px-3.5 sm:px-4 border-b border-[#27272A] flex items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold text-white truncate">
             {TABS.find((t) => t.id === leftTab)?.label}
           </h2>
-          {leftTab === "ai" && (
-            <span className="text-[11px] font-mono-time text-[#9A9AA6]">
-              {totalWords} mots
-            </span>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {leftTab === "ai" && (
+              <span className="text-[11px] font-mono-time text-[#9A9AA6]">
+                {totalWords} mots
+              </span>
+            )}
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Fermer les outils"
+                className="lg:hidden p-1.5 rounded text-[#9A9AA6] hover:text-white hover:bg-[#24242B] transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-4">
@@ -232,12 +336,39 @@ export const LeftPanel: React.FC = () => {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              ttsEngine.speak(scene.narration, project.voiceSettings);
+                              if (speakingSceneId === scene.id) {
+                                ttsEngine.stop();
+                                setSpeakingSceneId(null);
+                                return;
+                              }
+                              setSpeakingSceneId(scene.id);
+                              ttsEngine.speak(
+                                scene.narration,
+                                project.voiceSettings,
+                                () => {
+                                  setSpeakingSceneId((cur) => (cur === scene.id ? null : cur));
+                                },
+                                { forcePreview: true }
+                              );
                             }}
-                            className="flex items-center gap-1 text-[10px] font-medium text-[#A1A1AA] hover:text-white transition-colors"
+                            className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                              speakingSceneId === scene.id
+                                ? "bg-[#7C5CFF]/20 text-[#C4B5FD] ring-1 ring-[#7C5CFF]/60"
+                                : "text-[#A1A1AA] hover:text-white"
+                            }`}
+                            title={speakingSceneId === scene.id ? "Arrêter la lecture" : "Écouter la voix de cette scène"}
                           >
-                            <Play className="w-2.5 h-2.5" />
-                            Voix
+                            {speakingSceneId === scene.id ? (
+                              <>
+                                <Square className="w-2.5 h-2.5 fill-current animate-pulse" />
+                                Lecture… Stop
+                              </>
+                            ) : (
+                              <>
+                                <Play className="w-2.5 h-2.5" />
+                                Voix
+                              </>
+                            )}
                           </button>
                           <button
                             type="button"
@@ -378,165 +509,57 @@ export const LeftPanel: React.FC = () => {
           {leftTab === "subtitles" && (
             <div className="space-y-2.5">
               <p className="text-xs text-[#9A9AA6] leading-relaxed">
-                Appliquez un style de sous-titres animés à l&apos;ensemble de la timeline en un clic.
+                Survolez un style pour prévisualiser l&apos;animation karaoké, puis cliquez pour l&apos;appliquer partout.
               </p>
 
-              {SUBTITLE_PRESETS.map((preset) => {
-                const active = project.subtitlePreset === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => {
-                      dispatch({ type: "APPLY_SUBTITLE_PRESET_ALL", presetId: preset.id });
-                      showToast(`Style « ${preset.name} » appliqué à toutes les scènes`);
-                    }}
-                    className={`w-full p-3 rounded-lg border text-left transition-colors ${
-                      active
-                        ? "bg-[#201E2E] border-[#7C5CFF]"
-                        : "bg-[#131317] border-[#27272A] hover:border-[#3D3D49]"
-                    }`}
-                  >
-                    <div className="h-11 rounded bg-[#0A0A0D] flex items-center justify-center gap-1.5 px-2 mb-2 overflow-hidden">
-                      {preset.sampleWords.map((word, idx) => (
-                        <span
-                          key={word}
-                          style={{
-                            fontFamily: preset.fontFamily,
-                            color: idx === 1 ? preset.accentColor : preset.textColor,
-                          }}
-                          className={`text-xs sm:text-sm font-extrabold ${preset.uppercase ? "uppercase" : ""}`}
-                        >
-                          {word}
-                        </span>
-                      ))}
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-white">{preset.name}</span>
-                      {active && <span className="text-[10px] font-medium text-[#A78BFA]">Actif</span>}
-                    </div>
-                    <p className="text-[11px] text-[#9A9AA6] mt-0.5 leading-snug">{preset.description}</p>
-                  </button>
-                );
-              })}
+              <button
+                type="button"
+                onClick={() => {
+                  const srt = buildSrtContent(project.subtitles);
+                  if (!srt) {
+                    showToast("Aucun sous-titre à exporter.");
+                    return;
+                  }
+                  const blob = new Blob([srt], { type: "text/plain;charset=utf-8" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  const slug =
+                    project.projectName.toLowerCase().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") ||
+                    "video";
+                  a.href = url;
+                  a.download = `${slug}.srt`;
+                  a.click();
+                  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  showToast("Fichier sous-titres YouTube (.srt) téléchargé");
+                }}
+                className="w-full py-2 px-3 rounded-lg bg-[#1C2233] hover:bg-[#252E44] border border-[#324061] text-xs font-medium text-[#BFDBFE] flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Télécharger .SRT (YouTube)
+              </button>
+
+              {SUBTITLE_PRESETS.map((preset) => (
+                <SubtitlePresetCard
+                  key={preset.id}
+                  preset={preset}
+                  active={project.subtitlePreset === preset.id}
+                  onApply={() => {
+                    dispatch({ type: "APPLY_SUBTITLE_PRESET_ALL", presetId: preset.id });
+                    showToast(`Style « ${preset.name} » appliqué à toutes les scènes`);
+                  }}
+                />
+              ))}
             </div>
           )}
 
-          {/* TAB 4: TRANSITIONS & EFFETS */}
-          {leftTab === "transitions" && (
-            <div className="space-y-5">
-              <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-[#E4E4E7]">Transitions entre les plans</h3>
-                <div className="grid grid-cols-2 gap-2">
-                  {TRANSITION_OPTIONS.map((t) => {
-                    const active = project.defaultTransition === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => {
-                          dispatch({ type: "APPLY_TRANSITION_ALL", transition: t.id as TransitionType });
-                          showToast(`Transition « ${t.label} » appliquée partout`);
-                        }}
-                        className={`p-2.5 rounded-lg border text-left transition-colors ${
-                          active
-                            ? "bg-[#201E2E] border-[#7C5CFF] text-white"
-                            : "bg-[#131317] border-[#27272A] hover:border-[#3D3D49] text-[#E4E4E7]"
-                        }`}
-                      >
-                        <p className="text-xs font-semibold">{t.label}</p>
-                        <p className="text-[10px] text-[#9A9AA6] mt-0.5 leading-snug">{t.description}</p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+          {/* TAB 4: TRANSITIONS (CapCut hover previews) */}
+          {leftTab === "transitions" && <TransitionsGalleryTab />}
 
-              <div className="space-y-3.5 pt-3 border-t border-[#27272A]">
-                <h3 className="text-xs font-semibold text-[#E4E4E7]">Effets cinématiques globaux</h3>
+          {/* TAB 5: EFFETS VISUELS */}
+          {leftTab === "effects" && <EffectsGalleryTab />}
 
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-[#A1A1AA]">Grain de film</span>
-                    <span className="font-mono-time text-white">{project.globalEffects.filmGrain}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={project.globalEffects.filmGrain}
-                    onChange={(e) =>
-                      dispatch({ type: "UPDATE_GLOBAL_EFFECTS", patch: { filmGrain: Number(e.target.value) } })
-                    }
-                    className="studio-slider w-full"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-[#A1A1AA]">Particules atmosphériques</span>
-                    <span className="font-mono-time text-white">{project.globalEffects.particles}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={project.globalEffects.particles}
-                    onChange={(e) =>
-                      dispatch({ type: "UPDATE_GLOBAL_EFFECTS", patch: { particles: Number(e.target.value) } })
-                    }
-                    className="studio-slider w-full"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-[#A1A1AA]">Vignette sombre</span>
-                    <span className="font-mono-time text-white">{project.globalEffects.vignette}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={project.globalEffects.vignette}
-                    onChange={(e) =>
-                      dispatch({ type: "UPDATE_GLOBAL_EFFECTS", patch: { vignette: Number(e.target.value) } })
-                    }
-                    className="studio-slider w-full"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-[#A1A1AA]">Halo chromatique</span>
-                    <span className="font-mono-time text-white">{project.globalEffects.chromatic}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={project.globalEffects.chromatic}
-                    onChange={(e) =>
-                      dispatch({ type: "UPDATE_GLOBAL_EFFECTS", patch: { chromatic: Number(e.target.value) } })
-                    }
-                    className="studio-slider w-full"
-                  />
-                </div>
-
-                <label className="flex items-center justify-between text-xs pt-1">
-                  <span className="text-[#E4E4E7]">Bandes cinéma (Letterbox)</span>
-                  <input
-                    type="checkbox"
-                    checked={project.globalEffects.letterbox}
-                    onChange={(e) =>
-                      dispatch({ type: "UPDATE_GLOBAL_EFFECTS", patch: { letterbox: e.target.checked } })
-                    }
-                    className="accent-[#7C5CFF] w-4 h-4"
-                  />
-                </label>
-              </div>
-            </div>
-          )}
+          {/* TAB 6: FILTRES COULEUR */}
+          {leftTab === "filters" && <FiltersGalleryTab />}
 
           {/* TAB 5: AUDIO & SFX */}
           {leftTab === "audio" && (

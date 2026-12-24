@@ -72,15 +72,15 @@ export const VideoPreview: React.FC = () => {
   return (
     <section className={containerClasses} aria-label="Aperçu vidéo temps réel">
       {/* Canvas viewport area */}
-      <div className="flex-1 min-h-0 p-4 sm:p-5 flex flex-col items-center justify-center relative overflow-hidden">
+      <div className="flex-1 min-h-0 p-2.5 sm:p-5 flex flex-col items-center justify-center relative overflow-hidden">
         {activeScene && (
-          <div className="w-full max-w-[960px] mb-2 flex items-center justify-between text-xs text-[#9A9AA6] px-1">
+          <div className="w-full max-w-[960px] mb-1.5 sm:mb-2 flex items-center justify-between text-[11px] sm:text-xs text-[#9A9AA6] px-1 gap-2">
             <span className="truncate">
               {activeScene.chapter}
               <span className="mx-1.5" aria-hidden="true">·</span>
               {activeScene.title}
             </span>
-            <span className="font-mono-time whitespace-nowrap shrink-0">
+            <span className="font-mono-time whitespace-nowrap shrink-0 hidden sm:inline">
               {project.aspectRatio === "16:9" ? "1920 × 1080" : "1080 × 1920"}
               <span className="mx-1.5" aria-hidden="true">·</span>
               30 ips
@@ -94,8 +94,8 @@ export const VideoPreview: React.FC = () => {
           }}
           className={`relative bg-[#070709] border border-[#27272A] rounded-lg overflow-hidden shadow-2xl cursor-pointer flex items-center justify-center ${
             project.aspectRatio === "16:9"
-              ? "w-full max-w-[960px] aspect-video max-h-[calc(100%-24px)]"
-              : "h-full max-h-[calc(100%-24px)] aspect-[9/16]"
+              ? "w-full max-w-[960px] aspect-video max-h-[calc(100%-22px)]"
+              : "h-full max-h-[calc(100%-22px)] aspect-[9/16]"
           }`}
         >
           <canvas
@@ -108,14 +108,14 @@ export const VideoPreview: React.FC = () => {
       </div>
 
       {/* Transport Controls Bar */}
-      <div className="h-12 shrink-0 bg-[#141418] border-t border-[#27272A] px-4 flex items-center justify-between gap-4">
+      <div className="h-12 shrink-0 bg-[#141418] border-t border-[#27272A] px-2.5 sm:px-4 flex items-center justify-between gap-2 sm:gap-4">
         {/* Left: Timecode */}
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="font-mono-time text-xs sm:text-sm font-medium text-white whitespace-nowrap">
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+          <span className="font-mono-time text-[11px] sm:text-sm font-medium text-white whitespace-nowrap">
             {formatTimecode(currentTime)}
           </span>
-          <span className="text-[#52525B] font-mono-time text-xs">/</span>
-          <span className="font-mono-time text-xs sm:text-sm text-[#9A9AA6] whitespace-nowrap">
+          <span className="text-[#52525B] font-mono-time text-[11px] sm:text-xs">/</span>
+          <span className="font-mono-time text-[11px] sm:text-sm text-[#9A9AA6] whitespace-nowrap">
             {formatTimecode(totalDuration)}
           </span>
         </div>

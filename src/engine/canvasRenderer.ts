@@ -213,7 +213,10 @@ function drawSceneLayer(
 
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.filter = `brightness(${scene.brightness}%) contrast(${scene.contrast}%) saturate(${scene.saturation}%)`;
+  const sepia = scene.sepia ?? 0;
+  const grayscale = scene.grayscale ?? 0;
+  const hue = scene.hueRotate ?? 0;
+  ctx.filter = `brightness(${scene.brightness}%) contrast(${scene.contrast}%) saturate(${scene.saturation}%) sepia(${sepia}%) grayscale(${grayscale}%) hue-rotate(${hue}deg)`;
 
   const kb = computeKenBurns(scene, localProgress, width, height);
   const scale = kb.scale * (extraTransform?.scaleMult ?? 1);

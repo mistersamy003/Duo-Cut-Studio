@@ -1,21 +1,30 @@
 import type { BgMusicId, SfxType } from "../types/editor";
 
 /**
- * Web Audio API synthesizer for SFX and ambient background music.
- * Generates royalty-free procedural audio directly in the browser with zero downloads,
- * and exposes a MediaStreamAudioDestinationNode for live video export via MediaRecorder.
+ * Web Audio API synthesizer for SFX, ambient background music, AND synced imported voiceover playback.
+ * Exposes a MediaStreamAudioDestinationNode so MediaRecorder captures voiceover + music + SFX cleanly.
  */
 class StudioAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
+  private voiceGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private exportDest: MediaStreamAudioDestinationNode | null = null;
   private activeMusicStop: (() => void) | null = null;
   private currentMusicId: BgMusicId = "none";
-  private customAudioEl: HTMLAudioElement | null = null;
-  private customAudioSource: MediaElementAudioSourceNode | null = null;
+
+  private customMusicEl: HTMLAudioElement | null = null;
+  private customMusicSource: MediaElementAudioSourceNode | null = null;
+
+  private voiceEl: HTMLAudioElement | null = null;
+  private voiceSource: MediaElementAudioSourceNode | null = null;
+  private currentVoiceUrl: string | null = null;
+
   private muted = false;
+  private sfxMuted = false;
+  private musicMuted = false;
+  private voiceMuted = false;
 
   public ensureContext(): AudioContext {
     if (!this.ctx) {
@@ -25,10 +34,12 @@ class StudioAudioEngine {
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
       this.musicGain = this.ctx.createGain();
+      this.voiceGain = this.ctx.createGain();
       this.sfxGain = this.ctx.createGain();
       this.exportDest = this.ctx.createMediaStreamDestination();
 
       this.musicGain.connect(this.masterGain);
+      this.voiceGain.connect(this.masterGain);
       this.sfxGain.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
       this.masterGain.connect(this.exportDest);
@@ -52,13 +63,98 @@ class StudioAudioEngine {
     }
   }
 
+  public setTrackMutes(opts: { voice?: boolean; music?: boolean; sfx?: boolean }): void {
+    const ctx = this.ensureContext();
+    if (opts.voice !== undefined) {
+      this.voiceMuted = opts.voice;
+      if (this.voiceGain) this.voiceGain.gain.setTargetAtTime(opts.voice ? 0 : 1, ctx.currentTime, 0.03);
+    }
+    if (opts.music !== undefined) {
+      this.musicMuted = opts.music;
+      if (this.musicGain) this.musicGain.gain.setTargetAtTime(opts.music ? 0 : 1, ctx.currentTime, 0.03);
+    }
+    if (opts.sfx !== undefined) {
+      this.sfxMuted = opts.sfx;
+      if (this.sfxGain) this.sfxGain.gain.setTargetAtTime(opts.sfx ? 0 : 1, ctx.currentTime, 0.03);
+    }
+  }
+
   public setMusicVolume(vol: number): void {
-    if (this.musicGain && this.ctx) {
+    if (this.musicGain && this.ctx && !this.musicMuted) {
       this.musicGain.gain.setTargetAtTime(Math.max(0, Math.min(1, vol)), this.ctx.currentTime, 0.05);
     }
-    if (this.customAudioEl) {
-      this.customAudioEl.volume = Math.max(0, Math.min(1, vol));
+  }
+
+  public setVoiceVolume(vol: number): void {
+    if (this.voiceGain && this.ctx && !this.voiceMuted) {
+      this.voiceGain.gain.setTargetAtTime(Math.max(0, Math.min(1, vol)), this.ctx.currentTime, 0.04);
     }
+  }
+
+  public startVoiceoverTrack(url: string, startTimeSec: number, volume = 1, playbackRate = 1): void {
+    const ctx = this.ensureContext();
+    if (!this.voiceGain) return;
+
+    if (!this.voiceEl || this.currentVoiceUrl !== url) {
+      this.stopVoiceoverTrack();
+      const audio = new Audio(url);
+      audio.crossOrigin = "anonymous";
+      audio.preload = "auto";
+      audio.volume = 1;
+      this.voiceEl = audio;
+      this.currentVoiceUrl = url;
+      try {
+        this.voiceSource = ctx.createMediaElementSource(audio);
+        this.voiceSource.connect(this.voiceGain);
+      } catch {
+        // Fallback if already attached
+      }
+    }
+
+    this.voiceEl.playbackRate = Math.max(0.5, Math.min(2.0, playbackRate));
+    this.setVoiceVolume(volume);
+    try {
+      this.voiceEl.currentTime = Math.max(0, startTimeSec);
+    } catch {
+      // Metadata not ready yet
+    }
+    this.voiceEl.play().catch(() => {});
+  }
+
+  public syncVoiceoverTime(timeSec: number, playbackRate = 1): void {
+    if (!this.voiceEl) return;
+    if (Math.abs(this.voiceEl.playbackRate - playbackRate) > 0.02) {
+      this.voiceEl.playbackRate = Math.max(0.5, Math.min(2.0, playbackRate));
+    }
+    if (Math.abs(this.voiceEl.currentTime - timeSec) > 0.35 && !this.voiceEl.seeking) {
+      try {
+        this.voiceEl.currentTime = Math.max(0, timeSec);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  public pauseVoiceoverTrack(): void {
+    if (this.voiceEl) {
+      this.voiceEl.pause();
+    }
+  }
+
+  public stopVoiceoverTrack(): void {
+    if (this.voiceEl) {
+      this.voiceEl.pause();
+      this.voiceEl = null;
+    }
+    if (this.voiceSource) {
+      try {
+        this.voiceSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.voiceSource = null;
+    }
+    this.currentVoiceUrl = null;
   }
 
   private createNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBuffer {
@@ -73,7 +169,7 @@ class StudioAudioEngine {
   }
 
   public playSfx(type: SfxType, volume = 0.7): void {
-    if (this.muted) return;
+    if (this.muted || this.sfxMuted) return;
     const ctx = this.ensureContext();
     if (!this.sfxGain) return;
 
@@ -282,10 +378,10 @@ class StudioAudioEngine {
       try {
         const audio = new Audio(customAudioUrl);
         audio.loop = true;
-        audio.volume = volume;
-        this.customAudioEl = audio;
-        this.customAudioSource = ctx.createMediaElementSource(audio);
-        this.customAudioSource.connect(this.musicGain);
+        audio.volume = 1;
+        this.customMusicEl = audio;
+        this.customMusicSource = ctx.createMediaElementSource(audio);
+        this.customMusicSource.connect(this.musicGain);
         audio.play().catch(() => {});
       } catch {
         // Fallback to procedural ambient if element fails
@@ -297,19 +393,17 @@ class StudioAudioEngine {
 
     this.currentMusicId = trackId;
     const now = ctx.currentTime;
-    const nodes: AudioNode[] = [];
     const oscs: OscillatorNode[] = [];
     const bus = ctx.createGain();
     bus.gain.setValueAtTime(0.001, now);
     bus.gain.linearRampToValueAtTime(0.32, now + 1.2);
     bus.connect(this.musicGain);
-    nodes.push(bus);
 
     const chordMap: Record<Exclude<BgMusicId, "none">, number[]> = {
-      mystery: [55, 110, 130.81, 164.81], // A minor drone
-      epic: [65.41, 130.81, 196.0, 261.63], // C power pad
-      documentary: [73.42, 146.83, 174.61, 220.0], // D minor warm pad
-      lofi: [130.81, 164.81, 196.0, 246.94], // Cmaj7 soft pad
+      mystery: [55, 110, 130.81, 164.81],
+      epic: [65.41, 130.81, 196.0, 261.63],
+      documentary: [73.42, 146.83, 174.61, 220.0],
+      lofi: [130.81, 164.81, 196.0, 246.94],
     };
 
     const freqs = chordMap[trackId];
@@ -334,7 +428,6 @@ class StudioAudioEngine {
       oscs.push(osc);
     });
 
-    // Subtle slow breathing LFO on filter cutoff
     const lfo = ctx.createOscillator();
     const lfoGain = ctx.createGain();
     lfo.frequency.value = trackId === "epic" ? 0.25 : 0.12;
@@ -368,17 +461,17 @@ class StudioAudioEngine {
       this.activeMusicStop();
       this.activeMusicStop = null;
     }
-    if (this.customAudioEl) {
-      this.customAudioEl.pause();
-      this.customAudioEl = null;
+    if (this.customMusicEl) {
+      this.customMusicEl.pause();
+      this.customMusicEl = null;
     }
-    if (this.customAudioSource) {
+    if (this.customMusicSource) {
       try {
-        this.customAudioSource.disconnect();
+        this.customMusicSource.disconnect();
       } catch {
         // ignore
       }
-      this.customAudioSource = null;
+      this.customMusicSource = null;
     }
     this.currentMusicId = "none";
   }

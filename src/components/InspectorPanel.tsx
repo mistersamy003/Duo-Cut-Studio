@@ -6,6 +6,7 @@ import {
   SlidersHorizontal,
   Trash2,
   Volume2,
+  X,
 } from "lucide-react";
 import { useEditor } from "../store/useEditorStore";
 import {
@@ -46,7 +47,7 @@ const SliderRow: React.FC<{
   </div>
 );
 
-export const InspectorPanel: React.FC = () => {
+export const InspectorPanel: React.FC<{ onClose?: () => void }> = ({ onClose }) => {
   const {
     project,
     selected,
@@ -65,7 +66,7 @@ export const InspectorPanel: React.FC = () => {
 
   return (
     <aside
-      className="w-[290px] xl:w-[310px] shrink-0 bg-[#18181C] border-l border-[#27272A] flex flex-col min-h-0 select-none"
+      className="w-[min(320px,90vw)] lg:w-[290px] xl:w-[310px] shrink-0 h-full bg-[#18181C] border-l border-[#27272A] flex flex-col min-h-0 select-none"
       aria-label="Inspecteur de propriétés"
     >
       <div className="h-11 shrink-0 px-4 border-b border-[#27272A] flex items-center justify-between">
@@ -73,16 +74,28 @@ export const InspectorPanel: React.FC = () => {
           <SlidersHorizontal className="w-3.5 h-3.5 text-[#7C5CFF]" />
           <span>Inspecteur</span>
         </div>
-        {selected && (
-          <button
-            type="button"
-            onClick={deleteSelected}
-            title="Supprimer la sélection"
-            className="p-1.5 rounded text-[#9A9AA6] hover:text-rose-400 hover:bg-[#24242B] transition-colors"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        )}
+        <div className="flex items-center gap-1">
+          {selected && (
+            <button
+              type="button"
+              onClick={deleteSelected}
+              title="Supprimer la sélection"
+              className="p-1.5 rounded text-[#9A9AA6] hover:text-rose-400 hover:bg-[#24242B] transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fermer l'inspecteur"
+              className="lg:hidden p-1.5 rounded text-[#9A9AA6] hover:text-white hover:bg-[#24242B] transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-5">

@@ -1,13 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  CheckCircle2,
   Copy,
   Download,
   ExternalLink,
+  FileText,
   Loader2,
   Lock,
   Play,
+  Scissors,
+  Trash2,
   Upload,
+  Volume2,
 } from "lucide-react";
 import { useEditor } from "../store/useEditorStore";
 import {
@@ -15,6 +20,13 @@ import {
   type TtsProviderId,
 } from "../data/voiceProfiles";
 import { ttsEngine } from "../engine/ttsEngine";
+import { audioEngine } from "../engine/audioEngine";
+import {
+  alignScenesToVoiceAudio,
+  analyzeVoiceoverFiles,
+  audioBufferSliceToWavBlob,
+  buildSrtContent,
+} from "../engine/audioSplitter";
 
 interface ProviderStatus {
   browser: boolean;
@@ -22,8 +34,15 @@ interface ProviderStatus {
   minimax: boolean;
 }
 
+function formatDurationMMSS(sec: number): string {
+  const safe = Math.max(0, Math.round(sec));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
 export const VoiceStudioTab: React.FC = () => {
-  const { project, dispatch, activeScene, showToast } = useEditor();
+  const { project, dispatch, activeScene, voiceAudioBufferRef, showToast } = useEditor();
 
   const [provider, setProvider] = useState<TtsProviderId>("browser");
   const [profileId, setProfileId] = useState<string>(UNIFIED_VOICE_PROFILES[0].id);
@@ -35,6 +54,8 @@ export const VoiceStudioTab: React.FC = () => {
   });
 
   const [generating, setGenerating] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [lastSnappedCount, setLastSnappedCount] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [generatedAudioUrl, setGeneratedAudioUrl] = useState<string | null>(null);
   const [generatedSourceLabel, setGeneratedSourceLabel] = useState<string | null>(null);
@@ -69,7 +90,6 @@ export const VoiceStudioTab: React.FC = () => {
   const activeProfile =
     UNIFIED_VOICE_PROFILES.find((p) => p.id === profileId) ?? UNIFIED_VOICE_PROFILES[0];
 
-  // Auto-match best browser voice when locking a profile
   const matchedBrowserVoiceURI = useMemo(() => {
     const frVoices = voices.filter((v) => v.lang.toLowerCase().startsWith("fr"));
     const pool = frVoices.length > 0 ? frVoices : voices;
@@ -79,7 +99,7 @@ export const VoiceStudioTab: React.FC = () => {
     return hit?.voiceURI || project.voiceSettings.voiceURI || "";
   }, [voices, activeProfile, project.voiceSettings.voiceURI]);
 
-  // Split full script into clean chunks (~1400 chars) for easy pasting into ElevenLabs / MiniMax web UI
+  // Split full script into clean chunks (~1400 chars) for pasting into ElevenLabs / MiniMax web UI
   const scriptChunks = useMemo(() => {
     const chunks: string[] = [];
     let current = "";
@@ -101,6 +121,9 @@ export const VoiceStudioTab: React.FC = () => {
     () => project.scenes.reduce((sum, s) => sum + s.narration.length, 0),
     [project.scenes]
   );
+
+  const safeProjectSlug =
+    project.projectName.toLowerCase().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "video";
 
   const callServerTts = async (targetProvider: "elevenlabs" | "minimax", text: string) => {
     const voiceId =
@@ -167,7 +190,6 @@ export const VoiceStudioTab: React.FC = () => {
         }
       }
 
-      // Clean fallback to free browser voice if enabled
       if (autoFallback) {
         ttsEngine.speak(text, {
           ...project.voiceSettings,
@@ -198,26 +220,113 @@ export const VoiceStudioTab: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `script-voix-off-${project.projectName.toLowerCase().replace(/[^a-z0-9]+/gi, "-") || "video"}.txt`;
+    a.download = `script-voix-off-${safeProjectSlug}.txt`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast("Script découpé téléchargé (.txt)");
   };
 
-  const handleImportVoiceover = (file: File | undefined) => {
-    if (!file) return;
-    const url = URL.createObjectURL(file);
-    dispatch({
-      type: "UPDATE_MUSIC_SETTINGS",
-      patch: { customAudioUrl: url, customAudioName: file.name },
-    });
-    showToast(`Voix off importée : ${file.name}`);
+  const handleExportSrt = () => {
+    const srt = buildSrtContent(project.subtitles);
+    if (!srt) {
+      showToast("Aucun sous-titre à exporter.");
+      return;
+    }
+    const blob = new Blob([srt], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${safeProjectSlug}.srt`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("Sous-titres YouTube exportés (.srt)");
   };
+
+  const handleImportVoiceover = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    setAnalyzing(true);
+    setErrorMsg(null);
+    try {
+      const analyzed = await analyzeVoiceoverFiles(files);
+
+      // Clean previous session blob URL if any
+      const prevUrl = project.voiceSettings.importedAudioUrl;
+      if (prevUrl && prevUrl.startsWith("blob:")) {
+        audioEngine.stopVoiceoverTrack();
+        URL.revokeObjectURL(prevUrl);
+      }
+
+      voiceAudioBufferRef.current = analyzed.combinedBuffer;
+
+      const aligned = alignScenesToVoiceAudio(project.scenes, project.subtitles, analyzed);
+      const displayName =
+        files.length === 1 ? files[0].name : `${files.length} blocs MP3 fusionnés`;
+
+      dispatch({
+        type: "ALIGN_TO_VOICEOVER",
+        scenes: aligned.scenes,
+        subtitles: aligned.subtitles,
+        audioUrl: analyzed.wavUrl,
+        audioName: displayName,
+        duration: analyzed.duration,
+        waveform: analyzed.waveform,
+        silenceCount: analyzed.silenceMidpoints.length,
+      });
+
+      setLastSnappedCount(aligned.snappedCuts);
+      showToast(
+        `Voix off calée (${formatDurationMMSS(analyzed.duration)}) · ${aligned.snappedCuts} raccord(s) sur silences`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Impossible de lire ce fichier audio.";
+      setErrorMsg(msg);
+      showToast("Erreur lors de l'analyse audio");
+    } finally {
+      setAnalyzing(false);
+      if (uploadInputRef.current) uploadInputRef.current.value = "";
+    }
+  };
+
+  const handleDownloadActiveSceneWav = () => {
+    const buffer = voiceAudioBufferRef.current;
+    if (!buffer || !activeScene) {
+      showToast("Réimportez votre fichier MP3 dans cette session pour découper la scène.");
+      return;
+    }
+    const blob = audioBufferSliceToWavBlob(
+      buffer,
+      activeScene.startTime,
+      activeScene.startTime + activeScene.duration
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const idx = Math.max(1, project.scenes.findIndex((s) => s.id === activeScene.id) + 1);
+    a.download = `${safeProjectSlug}-scene-${String(idx).padStart(2, "0")}.wav`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Extrait audio « ${activeScene.title} » téléchargé (.wav)`);
+  };
+
+  const handleClearImportedVoice = () => {
+    const prevUrl = project.voiceSettings.importedAudioUrl;
+    audioEngine.stopVoiceoverTrack();
+    if (prevUrl && prevUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(prevUrl);
+    }
+    voiceAudioBufferRef.current = null;
+    setLastSnappedCount(null);
+    dispatch({ type: "CLEAR_IMPORTED_VOICE" });
+    showToast("Voix off importée retirée de la timeline");
+  };
+
+  const hasImportedVoice = Boolean(project.voiceSettings.importedAudioName);
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between text-xs">
-        <span className="text-[#E4E4E7] font-medium">Lecture voix off auto</span>
+        <span className="text-[#E4E4E7] font-medium">Lecture voix off navigateur</span>
         <input
           type="checkbox"
           checked={project.voiceSettings.enabled}
@@ -294,11 +403,9 @@ export const VoiceStudioTab: React.FC = () => {
             </option>
           ))}
         </select>
-        <p className="text-[10px] text-[#9A9AA6] leading-snug">
-          {activeProfile.description}
-        </p>
+        <p className="text-[10px] text-[#9A9AA6] leading-snug">{activeProfile.description}</p>
         <p className="text-[10px] font-mono-time text-[#8E8E9E]">
-          ID EL: {activeProfile.elevenLabsVoiceId.slice(0, 8)}… · MM: {activeProfile.minimaxVoiceId}
+          EL: {activeProfile.elevenLabsVoiceId.slice(0, 8)}… · MM: {activeProfile.minimaxVoiceId}
         </p>
       </div>
 
@@ -313,10 +420,10 @@ export const VoiceStudioTab: React.FC = () => {
         />
       </label>
 
-      {/* Speed & pitch sliders */}
+      {/* Speed slider */}
       <div className="space-y-1.5">
         <div className="flex justify-between text-xs">
-          <span className="text-[#A1A1AA]">Débit</span>
+          <span className="text-[#A1A1AA]">Débit vocal</span>
           <span className="font-mono-time text-white">{project.voiceSettings.rate.toFixed(2)}×</span>
         </div>
         <input
@@ -340,7 +447,7 @@ export const VoiceStudioTab: React.FC = () => {
           type="button"
           disabled={generating}
           onClick={handleGenerateVoice}
-          className="flex-1 py-2 px-3 rounded-lg bg-[#7C5CFF] hover:bg-[#8A6EFF] disabled:opacity-60 text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors"
+          className="flex-1 py-2 px-3 rounded-lg bg-[#7C5CFF] hover:bg-[#8A6EFF] disabled:opacity-60 text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
         >
           {generating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
           {provider === "browser" ? "Pré-écouter" : "Générer la scène"}
@@ -348,7 +455,7 @@ export const VoiceStudioTab: React.FC = () => {
         <button
           type="button"
           onClick={() => ttsEngine.stop()}
-          className="py-2 px-3 rounded-lg bg-[#1E1E26] hover:bg-[#2A2A34] text-xs font-medium text-[#A1A1AA] hover:text-white"
+          className="py-2 px-3 rounded-lg bg-[#1E1E26] hover:bg-[#2A2A34] text-xs font-medium text-[#A1A1AA] hover:text-white whitespace-nowrap"
         >
           Stop
         </button>
@@ -371,19 +478,30 @@ export const VoiceStudioTab: React.FC = () => {
         </div>
       )}
 
-      {/* Manual Studio Companion: split script + MP3 import */}
+      {/* Manual Studio Companion: split script + multi-MP3 auto-alignment */}
       <div className="pt-3 border-t border-[#27272A] space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h3 className="text-[11px] font-semibold text-[#E4E4E7]">
-            Blocs prêts à coller ({totalChars.toLocaleString("fr-FR")} car.)
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-[11px] font-semibold text-[#E4E4E7] truncate">
+            Blocs à coller ({totalChars.toLocaleString("fr-FR")} car.)
           </h3>
-          <button
-            type="button"
-            onClick={handleDownloadFullScript}
-            className="text-[10px] font-medium text-[#A78BFA] hover:text-white flex items-center gap-1"
-          >
-            <Download className="w-3 h-3" /> .TXT
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportSrt}
+              className="text-[10px] font-medium text-[#60A5FA] hover:text-white flex items-center gap-1 whitespace-nowrap"
+              title="Exporter les sous-titres YouTube (.srt)"
+            >
+              <FileText className="w-3 h-3" /> .SRT
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadFullScript}
+              className="text-[10px] font-medium text-[#A78BFA] hover:text-white flex items-center gap-1 whitespace-nowrap"
+              title="Télécharger le script découpé (.txt)"
+            >
+              <Download className="w-3 h-3" /> .TXT
+            </button>
+          </div>
         </div>
 
         <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
@@ -393,7 +511,8 @@ export const VoiceStudioTab: React.FC = () => {
               className="px-2.5 py-1.5 rounded bg-[#121216] border border-[#25252D] flex items-center justify-between gap-2 text-[11px]"
             >
               <span className="text-[#D4D4D8] truncate">
-                Bloc {idx + 1} · <span className="font-mono-time text-[#9A9AA6]">{chunk.length} car.</span>
+                Bloc {idx + 1} ·{" "}
+                <span className="font-mono-time text-[#9A9AA6]">{chunk.length} car.</span>
               </span>
               <button
                 type="button"
@@ -412,7 +531,7 @@ export const VoiceStudioTab: React.FC = () => {
             href="https://elevenlabs.io/app/speech-synthesis"
             target="_blank"
             rel="noreferrer"
-            className="py-1.5 px-2 rounded bg-[#1B1B22] hover:bg-[#262632] border border-[#2D2D38] text-[#D4D4D8] flex items-center justify-center gap-1"
+            className="py-1.5 px-2 rounded bg-[#1B1B22] hover:bg-[#262632] border border-[#2D2D38] text-[#D4D4D8] flex items-center justify-center gap-1 whitespace-nowrap"
           >
             ElevenLabs <ExternalLink className="w-2.5 h-2.5" />
           </a>
@@ -420,30 +539,114 @@ export const VoiceStudioTab: React.FC = () => {
             href="https://www.minimax.io/audio"
             target="_blank"
             rel="noreferrer"
-            className="py-1.5 px-2 rounded bg-[#1B1B22] hover:bg-[#262632] border border-[#2D2D38] text-[#D4D4D8] flex items-center justify-center gap-1"
+            className="py-1.5 px-2 rounded bg-[#1B1B22] hover:bg-[#262632] border border-[#2D2D38] text-[#D4D4D8] flex items-center justify-center gap-1 whitespace-nowrap"
           >
             MiniMax <ExternalLink className="w-2.5 h-2.5" />
           </a>
         </div>
 
+        {/* Multi-MP3 Upload & Automatic Silence Alignment */}
         <input
           ref={uploadInputRef}
           type="file"
           accept="audio/*"
+          multiple
           className="hidden"
-          onChange={(e) => handleImportVoiceover(e.target.files?.[0])}
+          onChange={(e) => handleImportVoiceover(e.target.files)}
         />
         <button
           type="button"
+          disabled={analyzing}
           onClick={() => uploadInputRef.current?.click()}
-          className="w-full py-2 px-3 rounded-lg border border-dashed border-[#3B3B48] hover:border-[#7C5CFF] bg-[#121216] text-xs font-medium text-[#E4E4E7] flex items-center justify-center gap-1.5 transition-colors"
+          className="w-full py-2.5 px-3 rounded-lg border border-dashed border-[#4B4478] hover:border-[#7C5CFF] bg-[#161423] hover:bg-[#1D1930] disabled:opacity-60 text-xs font-medium text-[#E4E4E7] flex items-center justify-center gap-1.5 transition-colors"
         >
-          <Upload className="w-3.5 h-3.5 text-[#7C5CFF]" />
-          Importer ma voix off (.mp3 / .wav)
+          {analyzing ? (
+            <Loader2 className="w-3.5 h-3.5 text-[#A78BFA] animate-spin shrink-0" />
+          ) : (
+            <Upload className="w-3.5 h-3.5 text-[#A78BFA] shrink-0" />
+          )}
+          <span className="truncate">
+            {analyzing
+              ? "Analyse des silences & synchro..."
+              : "Importer & caler voix off (.mp3 / .wav)"}
+          </span>
         </button>
 
+        {/* Active Synced Voiceover Status Box */}
+        {hasImportedVoice && (
+          <div className="p-2.5 rounded-lg bg-[#10201B] border border-emerald-500/35 space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex items-start gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold text-emerald-100 truncate">
+                    {project.voiceSettings.importedAudioName}
+                  </p>
+                  <p className="text-[10px] font-mono-time text-emerald-300/90 mt-0.5">
+                    {formatDurationMMSS(project.voiceSettings.importedAudioDuration ?? 0)} ·{" "}
+                    {project.voiceSettings.silenceCount ?? 0} silences détectés
+                    {lastSnappedCount !== null ? ` · ${lastSnappedCount} calés` : ""}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleClearImportedVoice}
+                title="Retirer la voix off importée"
+                className="p-1 rounded hover:bg-rose-500/20 text-[#9A9AA6] hover:text-rose-300 transition-colors shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-emerald-200/80 flex items-center gap-1">
+                  <Volume2 className="w-3 h-3" /> Volume voix off
+                </span>
+                <span className="font-mono-time text-white">
+                  {Math.round(project.voiceSettings.volume * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(project.voiceSettings.volume * 100)}
+                onChange={(e) =>
+                  dispatch({
+                    type: "UPDATE_VOICE_SETTINGS",
+                    patch: { volume: Number(e.target.value) / 100 },
+                  })
+                }
+                className="studio-slider w-full"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={handleDownloadActiveSceneWav}
+                className="py-1.5 px-2 rounded bg-[#18332B] hover:bg-[#20453A] border border-emerald-500/30 text-[10px] font-medium text-emerald-100 flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
+                title="Télécharger l'extrait audio de la scène sélectionnée"
+              >
+                <Scissors className="w-3 h-3" /> WAV scène
+              </button>
+              <button
+                type="button"
+                onClick={handleExportSrt}
+                className="py-1.5 px-2 rounded bg-[#182638] hover:bg-[#213650] border border-sky-500/30 text-[10px] font-medium text-sky-100 flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
+                title="Exporter les sous-titres synchronisés pour YouTube"
+              >
+                <FileText className="w-3 h-3" /> Export .SRT
+              </button>
+            </div>
+          </div>
+        )}
+
         <p className="text-[10px] text-[#8E8E9E] leading-relaxed">
-          Utilisez vos profils navigateur manuellement pour ElevenLabs/MiniMax puis importez vos MP3 ici, ou configurez les clés API serveur dans Settings &gt; Secrets.
+          Sélectionnez 1 ou plusieurs MP3 (Bloc 1, 2, 3…) : l&apos;outil les fusionne, détecte les
+          silences et cale automatiquement chaque image et sous-titre sur la voix off.
         </p>
       </div>
     </div>

@@ -99,8 +99,27 @@ type Action =
   | { type: "ADD_MEDIA_ASSET"; asset: MediaAsset }
   | { type: "UPDATE_GLOBAL_EFFECTS"; patch: Partial<GlobalEffects> }
   | { type: "APPLY_TRANSITION_ALL"; transition: TransitionType }
+  | {
+      type: "APPLY_FILTER_ALL";
+      patch: Pick<
+        SceneClip,
+        "brightness" | "contrast" | "saturation" | "sepia" | "grayscale" | "hueRotate" | "filterId"
+      >;
+    }
   | { type: "UPDATE_VOICE_SETTINGS"; patch: Partial<VoiceSettings> }
   | { type: "UPDATE_MUSIC_SETTINGS"; patch: Partial<MusicSettings> }
+  | {
+      type: "ALIGN_TO_VOICEOVER";
+      scenes: SceneClip[];
+      subtitles: SubtitleClip[];
+      audioUrl: string;
+      audioName: string;
+      duration: number;
+      waveform: number[];
+      silenceCount: number;
+    }
+  | { type: "CLEAR_IMPORTED_VOICE" }
+  | { type: "TOGGLE_SFX_MUTE" }
   | { type: "INJECT_GENERATED_SCRIPT"; payload: GeneratedScriptResponse; usePollinations: boolean; aspectRatio: AspectRatio }
   | { type: "RESET_DEMO_PROJECT" };
 
@@ -381,6 +400,12 @@ function editorReducer(state: HistoryState, action: Action): HistoryState {
         scenes: p.scenes.map((s, idx) => (idx === 0 ? s : { ...s, transition: action.transition })),
       });
 
+    case "APPLY_FILTER_ALL":
+      return pushHistory(state, {
+        ...p,
+        scenes: p.scenes.map((s) => ({ ...s, ...action.patch })),
+      });
+
     case "UPDATE_VOICE_SETTINGS":
       return {
         ...state,
@@ -397,6 +422,41 @@ function editorReducer(state: HistoryState, action: Action): HistoryState {
           ...p,
           musicSettings: { ...p.musicSettings, ...action.patch },
         },
+      };
+
+    case "ALIGN_TO_VOICEOVER":
+      return pushHistory(state, {
+        ...p,
+        scenes: action.scenes,
+        subtitles: action.subtitles,
+        voiceSettings: {
+          ...p.voiceSettings,
+          enabled: false, // Disable browser TTS so imported ElevenLabs/MiniMax MP3 plays cleanly alone
+          importedAudioUrl: action.audioUrl,
+          importedAudioName: action.audioName,
+          importedAudioDuration: action.duration,
+          importedWaveform: action.waveform,
+          silenceCount: action.silenceCount,
+        },
+      });
+
+    case "CLEAR_IMPORTED_VOICE":
+      return pushHistory(state, {
+        ...p,
+        voiceSettings: {
+          ...p.voiceSettings,
+          importedAudioUrl: undefined,
+          importedAudioName: undefined,
+          importedAudioDuration: undefined,
+          importedWaveform: undefined,
+          silenceCount: undefined,
+        },
+      });
+
+    case "TOGGLE_SFX_MUTE":
+      return {
+        ...state,
+        present: { ...p, sfxMuted: !p.sfxMuted },
       };
 
     case "INJECT_GENERATED_SCRIPT": {
@@ -534,6 +594,7 @@ interface EditorContextValue {
   setExportedVideoFilename: (name: string | null) => void;
   toast: string | null;
   showToast: (msg: string) => void;
+  voiceAudioBufferRef: React.MutableRefObject<AudioBuffer | null>;
   dispatch: React.Dispatch<Action>;
   regenerateSceneImage: (sceneId: string) => void;
   activeScene: SceneClip | null;
@@ -577,6 +638,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [exportedVideoBlob, setExportedVideoBlob] = useState<Blob | null>(null);
   const [exportedVideoFilename, setExportedVideoFilename] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const voiceAudioBufferRef = useRef<AudioBuffer | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
   const showToast = useCallback((msg: string) => {
@@ -616,12 +678,16 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     timeRef.current = clamped;
     setCurrentTimeState(clamped);
     triggeredSfxRef.current.clear();
+    if (projectRef.current.voiceSettings.importedAudioUrl) {
+      audioEngine.syncVoiceoverTime(clamped, rateRef.current);
+    }
   }, []);
 
   const pause = useCallback(() => {
     setIsPlaying(false);
     lastFrameRef.current = null;
     audioEngine.stopMusic();
+    audioEngine.pauseVoiceoverTrack();
     ttsEngine.stop();
   }, []);
 
@@ -638,6 +704,11 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         lastFrameRef.current = performance.now();
         audioEngine.ensureContext();
         audioEngine.setMuted(mutedRef.current);
+        audioEngine.setTrackMutes({
+          voice: Boolean(projectRef.current.voiceSettings.muted),
+          music: Boolean(projectRef.current.musicSettings.muted),
+          sfx: Boolean(projectRef.current.sfxMuted),
+        });
         if (
           projectRef.current.musicSettings.trackId !== "none" ||
           projectRef.current.musicSettings.customAudioUrl
@@ -648,9 +719,18 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             projectRef.current.musicSettings.customAudioUrl
           );
         }
+        if (projectRef.current.voiceSettings.importedAudioUrl) {
+          audioEngine.startVoiceoverTrack(
+            projectRef.current.voiceSettings.importedAudioUrl,
+            timeRef.current,
+            projectRef.current.voiceSettings.volume,
+            rateRef.current
+          );
+        }
       } else {
         lastFrameRef.current = null;
         audioEngine.stopMusic();
+        audioEngine.pauseVoiceoverTrack();
         ttsEngine.stop();
       }
       return next;
@@ -666,10 +746,22 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   }, []);
 
-  // Sync music volume live while playing
+  // Sync volumes & per-track mutes live
   useEffect(() => {
     audioEngine.setMusicVolume(project.musicSettings.volume);
   }, [project.musicSettings.volume]);
+
+  useEffect(() => {
+    audioEngine.setVoiceVolume(project.voiceSettings.volume);
+  }, [project.voiceSettings.volume]);
+
+  useEffect(() => {
+    audioEngine.setTrackMutes({
+      voice: Boolean(project.voiceSettings.muted),
+      music: Boolean(project.musicSettings.muted),
+      sfx: Boolean(project.sfxMuted),
+    });
+  }, [project.voiceSettings.muted, project.musicSettings.muted, project.sfxMuted]);
 
   // Restart music if user switches track during playback
   useEffect(() => {
@@ -697,6 +789,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setCurrentTimeState(durationRef.current);
         setIsPlaying(false);
         audioEngine.stopMusic();
+        audioEngine.pauseVoiceoverTrack();
         ttsEngine.stop();
         return;
       }
@@ -706,6 +799,11 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const curProj = projectRef.current;
 
+      // Sync imported MP3 voiceover track if loaded
+      if (curProj.voiceSettings.importedAudioUrl) {
+        audioEngine.syncVoiceoverTime(nextT, rateRef.current);
+      }
+
       // Trigger SFX clips cleanly
       curProj.sfxClips.forEach((clip) => {
         if (!triggeredSfxRef.current.has(clip.id) && nextT >= clip.startTime && nextT < clip.startTime + 0.25) {
@@ -714,8 +812,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       });
 
-      // Trigger free French voiceover (SpeechSynthesis) per scene
-      if (!mutedRef.current && curProj.voiceSettings.enabled) {
+      // Trigger free French voiceover (SpeechSynthesis) per scene only if no imported MP3 is active
+      if (!mutedRef.current && curProj.voiceSettings.enabled && !curProj.voiceSettings.importedAudioUrl && !curProj.voiceSettings.muted) {
         const sc = curProj.scenes.find((s) => nextT >= s.startTime && nextT < s.startTime + s.duration);
         if (sc && sc.id !== lastSpokenSceneRef.current) {
           lastSpokenSceneRef.current = sc.id;
@@ -874,6 +972,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setExportedVideoFilename,
     toast,
     showToast,
+    voiceAudioBufferRef,
     dispatch,
     regenerateSceneImage,
     activeScene,
