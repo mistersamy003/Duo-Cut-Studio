@@ -12,6 +12,6 @@ const Section: React.FC<{ title: string; open?: boolean; children: React.ReactNo
 export const Settings: React.FC = () => (
   <div className="flex-1 overflow-y-auto p-3 space-y-3">
     <Section title="Clés API" open><ApiKeys /></Section>
-    <Section title="Mises à jour"><div className="px-2"><UpdateButton /></div></Section>
+    <Section title="Mises à jour" open><div className="px-2"><UpdateButton /></div></Section>
   </div>
 );

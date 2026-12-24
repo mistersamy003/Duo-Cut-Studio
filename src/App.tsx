@@ -16,6 +16,7 @@ import { ThumbnailModal } from "./components/ThumbnailModal";
 import { YouTubePublishModal } from "./components/YouTubePublishModal";
 import { AssistantChat } from "./components/AssistantChat";
 import { OfflineIndicator } from "./components/OfflineIndicator";
+import { UpdateNotification } from "./components/UpdateButton";
 
 type MobileDrawer = "none" | "left" | "inspector";
 
@@ -83,8 +84,9 @@ const StudioShell: React.FC = () => {
       <ThumbnailModal />
       <YouTubePublishModal />
 
-      {/* Indicateur hors ligne PWA */}
+      {/* Indicateur hors ligne PWA & notification MAJ desktop */}
       <OfflineIndicator />
+      <UpdateNotification />
       <AssistantChat />
 
       {/* Feedback discret */}

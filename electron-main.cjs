@@ -62,21 +62,130 @@ function setupDownloads(win) {
   });
 }
 
-// Bouton « Mise à jour » : vérifie au démarrage puis toutes les heures
+// Mises à jour automatiques : vérifie au démarrage puis toutes les heures
 function setupUpdates(win) {
   const { autoUpdater } = require('electron-updater');
+  const RELEASES_URL = 'https://github.com/mistersamy003/Duo-Cut-Studio/releases/latest';
   autoUpdater.autoDownload = false;
-  const send = (status, value) => win.webContents.send('update', { status, value });
-  let version = '';
-  autoUpdater.on('update-available', (info) => send('available', (version = info.version)));
-  autoUpdater.on('download-progress', (p) => send('progress', Math.round(p.percent)));
-  autoUpdater.on('update-downloaded', () => autoUpdater.quitAndInstall(true, true));
-  autoUpdater.on('error', () => send('error'));
-  autoUpdater.on('update-not-available', () => send('none'));
-  ipcMain.handle('update:start', () => autoUpdater.downloadUpdate().catch(() => {}));
-  const check = () => (app.isPackaged ? autoUpdater.checkForUpdates().catch(() => {}) : send('none'));
-  ipcMain.handle('update:check', () => { check(); });
-  check();
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.allowDowngrade = false;
+
+  let lastState = { status: 'idle', value: '' };
+  let isChecking = false;
+  let isDownloading = false;
+  let isDownloaded = false;
+  let availableVersion = '';
+
+  const send = (status, value = '') => {
+    lastState = { status, value: String(value ?? '') };
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('update', lastState);
+    }
+  };
+
+  autoUpdater.on('checking-for-update', () => {
+    isChecking = true;
+    send('checking');
+  });
+
+  autoUpdater.on('update-available', (info) => {
+    isChecking = false;
+    availableVersion = info?.version || '';
+    isDownloaded = false;
+    send('available', availableVersion);
+  });
+
+  autoUpdater.on('update-not-available', () => {
+    isChecking = false;
+    if (!isDownloading && !isDownloaded) {
+      send('none');
+    }
+  });
+
+  autoUpdater.on('download-progress', (p) => {
+    isDownloading = true;
+    send('progress', Math.round(p.percent || 0));
+  });
+
+  autoUpdater.on('update-downloaded', (info) => {
+    isDownloading = false;
+    isDownloaded = true;
+    availableVersion = info?.version || availableVersion;
+    send('downloaded', availableVersion);
+    setTimeout(() => {
+      try {
+        autoUpdater.quitAndInstall(false, true);
+      } catch (err) {
+        send('error', err?.message || 'Impossible de lancer l’installateur.');
+      }
+    }, 1200);
+  });
+
+  autoUpdater.on('error', (err) => {
+    isChecking = false;
+    isDownloading = false;
+    const msg = String(err?.message || err || 'Erreur inconnue').split('\n')[0].slice(0, 180);
+    send('error', msg);
+  });
+
+  const check = async () => {
+    if (!app.isPackaged) {
+      send('none');
+      return lastState;
+    }
+    if (isDownloading || isDownloaded || isChecking) return lastState;
+    isChecking = true;
+    send('checking');
+    try {
+      await autoUpdater.checkForUpdates();
+    } catch (err) {
+      isChecking = false;
+      const msg = String(err?.message || err || 'Impossible de vérifier les mises à jour.').split('\n')[0].slice(0, 180);
+      send('error', msg);
+    }
+    return lastState;
+  };
+
+  ipcMain.handle('update:getState', () => lastState);
+  ipcMain.handle('update:check', () => check());
+  ipcMain.handle('update:openReleases', () => shell.openExternal(RELEASES_URL));
+  ipcMain.handle('update:install', () => {
+    if (!isDownloaded) return false;
+    setImmediate(() => autoUpdater.quitAndInstall(false, true));
+    return true;
+  });
+  ipcMain.handle('update:start', async () => {
+    if (isDownloaded) {
+      setImmediate(() => autoUpdater.quitAndInstall(false, true));
+      return { ok: true };
+    }
+    if (isDownloading) return { ok: true };
+    if (!app.isPackaged) {
+      send('error', 'Disponible uniquement dans la version installée.');
+      return { ok: false };
+    }
+    try {
+      if (!availableVersion) {
+        await autoUpdater.checkForUpdates();
+        if (!availableVersion) {
+          send('none');
+          return { ok: false };
+        }
+      }
+      isDownloading = true;
+      send('progress', 0);
+      await autoUpdater.downloadUpdate();
+      return { ok: true };
+    } catch (err) {
+      isDownloading = false;
+      const msg = String(err?.message || err || 'Téléchargement impossible.').split('\n')[0].slice(0, 180);
+      send('error', msg);
+      return { ok: false, error: msg };
+    }
+  });
+
+  // Vérification initiale après un court délai pour laisser l'UI s'initialiser
+  setTimeout(check, 2500);
   setInterval(check, 3600000);
 }
 
