@@ -13,6 +13,9 @@ export const YOUTUBE_SCOPES = [
   "https://www.googleapis.com/auth/youtube.readonly",
 ];
 
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+export const FIREBASE_AUTH_SETTINGS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
+
 const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 
@@ -66,6 +69,24 @@ export async function signInWithGoogleForYouTube(): Promise<{ user: User; access
     }
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: credential.accessToken };
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || "";
+    const host = typeof window !== "undefined" ? window.location.hostname : "";
+    if (code === "auth/unauthorized-domain") {
+      const wrapped = new Error(
+        `Domaine non autorisé par Firebase (${host}). Ajoutez « ${host} » dans Firebase Console → Authentication → Paramètres → Domaines autorisés, ou utilisez l'option secours @chaine / ID ci-dessous.`
+      ) as Error & { code?: string; unauthorizedHost?: string };
+      wrapped.code = "auth/unauthorized-domain";
+      wrapped.unauthorizedHost = host;
+      throw wrapped;
+    }
+    if (code === "auth/popup-blocked") {
+      throw new Error("La fenêtre de connexion Google a été bloquée. Autorisez les pop-ups ou utilisez l'option secours @chaine / ID.");
+    }
+    if (code === "auth/popup-closed-by-user") {
+      throw new Error("Connexion Google annulée avant la fin.");
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }

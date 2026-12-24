@@ -129,8 +129,8 @@ const ALL_TABS: Array<{
   { id: "flow", label: "Images Google Flow", shortLabel: "Flow", icon: ImagePlus },
   { id: "settings", label: "Paramètres", shortLabel: "Réglages", icon: SettingsIcon },
 ];
-// Le coffre à clés n'existe que dans l'application Windows
-const TABS = ALL_TABS.filter((t) => (t.id !== "settings" && t.id !== "flow") || (window as any).duocut);
+// Le coffre à clés (Paramètres) n'existe que dans l'application Windows
+const TABS = ALL_TABS.filter((t) => t.id !== "settings" || (window as any).duocut);
 
 export const LeftPanel: React.FC<{ onClose?: () => void }> = ({ onClose }) => {
   const [playing, setPlaying] = React.useState("");
