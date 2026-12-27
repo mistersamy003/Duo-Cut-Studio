@@ -1,31 +1,63 @@
 name: Version tablette (GitHub Pages)
+
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
   pages: write
   id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v6
+
+      - name: Configurer Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Installer les dépendances
+        run: npm install --legacy-peer-deps
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+      - name: Compiler la version web (GitHub Pages)
+        run: npm run build
+        env:
+          BASE_PATH: /Duo-Cut-Studio/
+
+      - name: Envoyer l'artefact GitHub Pages
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
   deploy:
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm install --legacy-peer-deps
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      - run: npm run build
-        env:
-          BASE_PATH: /Duo-Cut-Studio/
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
-      - id: deploy
+      - name: Déployer sur GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - name: Patienter avant nouvelle tentative (indexation artefact GitHub)
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 10
+
+      - name: Déployer sur GitHub Pages (2e tentative)
+        if: steps.deployment.outcome == 'failure'
+        id: deployment_retry
         uses: actions/deploy-pages@v4
