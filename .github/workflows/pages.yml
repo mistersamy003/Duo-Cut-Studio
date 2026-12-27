@@ -37,7 +37,7 @@ jobs:
           BASE_PATH: /Duo-Cut-Studio/
 
       - name: Envoyer l'artefact GitHub Pages
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
@@ -50,7 +50,7 @@ jobs:
     steps:
       - name: Déployer sur GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
         continue-on-error: true
 
       - name: Patienter avant nouvelle tentative (indexation artefact GitHub)
@@ -60,4 +60,4 @@ jobs:
       - name: Déployer sur GitHub Pages (2e tentative)
         if: steps.deployment.outcome == 'failure'
         id: deployment_retry
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
