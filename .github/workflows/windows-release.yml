@@ -48,15 +48,28 @@ jobs:
         shell: bash
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Construire et publier l'installeur Windows (NSIS + latest.yml)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win --publish always
+      - name: Construire l'installeur Windows (NSIS + blockmap + latest.yml)
+        run: npx electron-builder --win --publish never
 
-      - name: Publier la release si elle est restée en brouillon
+      - name: Vérifier et publier tous les fichiers sur GitHub Releases (y compris latest.yml)
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: v${{ steps.pkg.outputs.version }}
         run: |
-          gh release edit "$TAG" --draft=false --latest || true
+          set -euo pipefail
+          ls -la release/
+          test -f release/latest.yml
+          test -f release/DuoCut-Studio-Installation.exe
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Duo Cut Studio $TAG" --generate-notes --latest
+          fi
+
+          gh release upload "$TAG" \
+            release/DuoCut-Studio-Installation.exe \
+            release/latest.yml \
+            release/*.blockmap \
+            --clobber
+
+          gh release edit "$TAG" --draft=false --latest

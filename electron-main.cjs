@@ -66,6 +66,7 @@ function setupDownloads(win) {
 function setupUpdates(win) {
   const { autoUpdater } = require('electron-updater');
   const RELEASES_URL = 'https://github.com/mistersamy003/Duo-Cut-Studio/releases/latest';
+  const RELEASES_API = 'https://api.github.com/repos/mistersamy003/Duo-Cut-Studio/releases/latest';
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.allowDowngrade = false;
@@ -75,6 +76,40 @@ function setupUpdates(win) {
   let isDownloading = false;
   let isDownloaded = false;
   let availableVersion = '';
+  let usingFallback = false;
+  let fallbackDownloadUrl = RELEASES_URL;
+
+  const isNewerVersion = (remote, local) => {
+    const clean = (v) => String(v || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+    const r = clean(remote);
+    const l = clean(local);
+    for (let i = 0; i < Math.max(r.length, l.length); i++) {
+      const rv = r[i] || 0;
+      const lv = l[i] || 0;
+      if (rv > lv) return true;
+      if (rv < lv) return false;
+    }
+    return false;
+  };
+
+  const checkGithubFallback = async () => {
+    try {
+      const res = await fetch(RELEASES_API, {
+        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Duo-Cut-Studio' },
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const tag = String(data?.tag_name || '').replace(/^v/i, '');
+      if (!tag) return null;
+      const exeAsset = Array.isArray(data?.assets)
+        ? data.assets.find((a) => /\.exe$/i.test(String(a?.name || '')))
+        : null;
+      const downloadUrl = exeAsset?.browser_download_url || data?.html_url || RELEASES_URL;
+      return { tag, downloadUrl };
+    } catch {
+      return null;
+    }
+  };
 
   const send = (status, value = '') => {
     lastState = { status, value: String(value ?? '') };
@@ -90,6 +125,7 @@ function setupUpdates(win) {
 
   autoUpdater.on('update-available', (info) => {
     isChecking = false;
+    usingFallback = false;
     availableVersion = info?.version || '';
     isDownloaded = false;
     send('available', availableVersion);
@@ -122,10 +158,12 @@ function setupUpdates(win) {
   });
 
   autoUpdater.on('error', (err) => {
+    // Error handled inside check()/startUpdate() so missing latest.yml can fall back cleanly to GitHub Releases API
     isChecking = false;
     isDownloading = false;
-    const msg = String(err?.message || err || 'Erreur inconnue').split('\n')[0].slice(0, 180);
-    send('error', msg);
+    const raw = String(err?.message || err || '');
+    if (/latest\.yml|404/i.test(raw)) return;
+    send('error', raw.split('\n')[0].slice(0, 180) || 'Erreur inconnue');
   });
 
   const check = async () => {
@@ -135,12 +173,30 @@ function setupUpdates(win) {
     }
     if (isDownloading || isDownloaded || isChecking) return lastState;
     isChecking = true;
+    usingFallback = false;
     send('checking');
     try {
       await autoUpdater.checkForUpdates();
     } catch (err) {
       isChecking = false;
-      const msg = String(err?.message || err || 'Impossible de vérifier les mises à jour.').split('\n')[0].slice(0, 180);
+      const raw = String(err?.message || err || '');
+      if (/latest\.yml|404/i.test(raw)) {
+        const fb = await checkGithubFallback();
+        if (fb && isNewerVersion(fb.tag, app.getVersion())) {
+          usingFallback = true;
+          availableVersion = fb.tag;
+          fallbackDownloadUrl = fb.downloadUrl;
+          send('available', fb.tag);
+          return lastState;
+        }
+        if (fb && !isNewerVersion(fb.tag, app.getVersion())) {
+          send('none');
+          return lastState;
+        }
+        send('error', 'Fichier latest.yml absent sur la release GitHub (vérifiez GitHub Actions).');
+        return lastState;
+      }
+      const msg = raw.split('\n')[0].slice(0, 180) || 'Impossible de vérifier les mises à jour.';
       send('error', msg);
     }
     return lastState;
@@ -148,7 +204,7 @@ function setupUpdates(win) {
 
   ipcMain.handle('update:getState', () => lastState);
   ipcMain.handle('update:check', () => check());
-  ipcMain.handle('update:openReleases', () => shell.openExternal(RELEASES_URL));
+  ipcMain.handle('update:openReleases', () => shell.openExternal(fallbackDownloadUrl || RELEASES_URL));
   ipcMain.handle('update:install', () => {
     if (!isDownloaded) return false;
     setImmediate(() => autoUpdater.quitAndInstall(false, true));
@@ -159,6 +215,10 @@ function setupUpdates(win) {
       setImmediate(() => autoUpdater.quitAndInstall(false, true));
       return { ok: true };
     }
+    if (usingFallback) {
+      await shell.openExternal(fallbackDownloadUrl || RELEASES_URL);
+      return { ok: true, fallback: true };
+    }
     if (isDownloading) return { ok: true };
     if (!app.isPackaged) {
       send('error', 'Disponible uniquement dans la version installée.');
@@ -166,9 +226,12 @@ function setupUpdates(win) {
     }
     try {
       if (!availableVersion) {
-        await autoUpdater.checkForUpdates();
+        await check();
+        if (usingFallback && availableVersion) {
+          await shell.openExternal(fallbackDownloadUrl || RELEASES_URL);
+          return { ok: true, fallback: true };
+        }
         if (!availableVersion) {
-          send('none');
           return { ok: false };
         }
       }
@@ -178,7 +241,17 @@ function setupUpdates(win) {
       return { ok: true };
     } catch (err) {
       isDownloading = false;
-      const msg = String(err?.message || err || 'Téléchargement impossible.').split('\n')[0].slice(0, 180);
+      const raw = String(err?.message || err || '');
+      if (/latest\.yml|404/i.test(raw)) {
+        const fb = await checkGithubFallback();
+        if (fb?.downloadUrl) {
+          fallbackDownloadUrl = fb.downloadUrl;
+          usingFallback = true;
+          await shell.openExternal(fallbackDownloadUrl);
+          return { ok: true, fallback: true };
+        }
+      }
+      const msg = raw.split('\n')[0].slice(0, 180) || 'Téléchargement impossible.';
       send('error', msg);
       return { ok: false, error: msg };
     }
