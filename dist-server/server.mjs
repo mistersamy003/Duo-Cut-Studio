@@ -824,6 +824,399 @@ ${history}` },
     });
   }
 });
+var VIDIQ_MODEL = () => process.env.GEMINI_VIDIQ_MODEL || "gemini-helium";
+function handleVidiqError(route, err, res) {
+  const status = Number(err?.status) || 0;
+  const msg = String(err?.message || "");
+  const isQuota = status === 429 || msg.includes("RESOURCE_EXHAUSTED") || msg.includes("429");
+  console.error(`[${route}]`, msg);
+  res.status(isQuota ? 429 : 500).json({
+    error: isQuota ? "QUOTA_EXCEEDED" : "VIDIQ_AI_ERROR",
+    message: isQuota ? "Quota Gemini temporairement atteint. Patientez quelques secondes avant de r\xE9essayer." : "L'analyse IA n'a pas pu aboutir pour le moment. R\xE9essayez."
+  });
+}
+function requireGeminiKey(res) {
+  if (!process.env.GEMINI_API_KEY || !process.env.GEMINI_API_KEY.trim()) {
+    res.status(503).json({
+      error: "GEMINI_API_KEY_MISSING",
+      message: "Cl\xE9 API Gemini absente c\xF4t\xE9 serveur. V\xE9rifiez la configuration dans Param\xE8tres."
+    });
+    return false;
+  }
+  return true;
+}
+app.post("/api/vidiq/optimize", async (req, res) => {
+  if (!requireGeminiKey(res)) return;
+  try {
+    const title = typeof req.body?.title === "string" ? req.body.title.trim().slice(0, 140) : "Vid\xE9o YouTube";
+    const niche = typeof req.body?.niche === "string" ? req.body.niche.trim().slice(0, 120) : "";
+    const durationSec = Math.max(0, Number(req.body?.durationSec) || 0);
+    const chapters = Array.isArray(req.body?.chapters) ? req.body.chapters.slice(0, 24).map((c) => String(c).slice(0, 100)) : [];
+    const excerpt = typeof req.body?.excerpt === "string" ? req.body.excerpt.trim().slice(0, 2400) : "";
+    const openingHook = typeof req.body?.openingHook === "string" ? req.body.openingHook.trim().slice(0, 700) : "";
+    const schema = {
+      type: "object",
+      properties: {
+        mainKeyword: { type: "string", description: "Mot-cl\xE9 principal cibl\xE9 en fran\xE7ais" },
+        titles: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              title: { type: "string", description: "Titre YouTube \u2264 68 caract\xE8res" },
+              angle: { type: "string", description: "Angle psychologique (Curiosit\xE9, Contraste, Preuve, Question...)" },
+              why: { type: "string", description: "Explication concise du potentiel CTR" },
+              ctrEstimate: { type: "string", enum: ["\xC9lev\xE9", "Tr\xE8s \xE9lev\xE9", "Solide"] }
+            },
+            required: ["title", "angle", "why", "ctrEstimate"]
+          },
+          description: "5 propositions de titres optimis\xE9s pour le clic"
+        },
+        description: {
+          type: "string",
+          description: "Description SEO compl\xE8te en fran\xE7ais avec accroche 2 lignes, r\xE9sum\xE9, chapitres horodat\xE9s, appel \xE0 l'action et 5 hashtags"
+        },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "16 \xE0 20 tags SEO pertinents courte et longue tra\xEEne en fran\xE7ais"
+        },
+        pinnedComment: {
+          type: "string",
+          description: "Commentaire \xE9pingl\xE9 posant une vraie question de r\xE9flexion pour d\xE9clencher des r\xE9ponses"
+        },
+        hookCritique: {
+          type: "object",
+          properties: {
+            verdict: { type: "string", description: "Diagnostic franc des 30 premi\xE8res secondes" },
+            strengths: { type: "array", items: { type: "string" } },
+            improvements: { type: "array", items: { type: "string" } },
+            rewrittenHook: { type: "string", description: "Proposition d'accroche plus percutante (2 \xE0 3 phrases max) pr\xEAte \xE0 narrer" }
+          },
+          required: ["verdict", "strengths", "improvements", "rewrittenHook"]
+        },
+        seoNotes: {
+          type: "array",
+          items: { type: "string" },
+          description: "3 recommandations concr\xE8tes pour mieux classer cette vid\xE9o"
+        }
+      },
+      required: ["mainKeyword", "titles", "description", "tags", "pinnedComment", "hookCritique", "seoNotes"]
+    };
+    const interaction = await ai().interactions.create({
+      model: VIDIQ_MODEL(),
+      store: false,
+      system_instruction: "Tu es un strat\xE8ge YouTube francophone de haut niveau (style vidIQ + expert r\xE9tention montage). Si le sujet touche \xE0 la Bible ou la foi, respecte rigoureusement la version Louis Segond 1910 sans jamais inventer de verset. Ne promets pas de faux chiffres pr\xE9cis : donne des analyses honn\xEAtes et actionnables. R\xE9ponds uniquement en JSON valide.",
+      input: `Titre actuel : ${title}
+Niche / Cha\xEEne : ${niche || "Histoire, science, foi et d\xE9couvertes"}
+Dur\xE9e : ${Math.round(durationSec)} secondes
+Chapitres horodat\xE9s :
+${chapters.join("\n") || "00:00 Introduction"}
+
+Accroche actuelle (30 premi\xE8res secondes) :
+${openingHook || "(Non renseign\xE9e)"}
+
+Extrait du script :
+${excerpt || "(Non renseign\xE9)"}
+
+R\xE9alise un audit SEO + CTR + Hook complet en fran\xE7ais.`,
+      response_format: { type: "text", mime_type: "application/json", schema }
+    });
+    const raw = interaction.output_text?.trim();
+    if (!raw) {
+      res.status(502).json({ error: "EMPTY_RESPONSE", message: "R\xE9ponse IA vide." });
+      return;
+    }
+    res.json({ source: "gemini", model: VIDIQ_MODEL(), ...JSON.parse(raw) });
+  } catch (err) {
+    handleVidiqError("/api/vidiq/optimize", err, res);
+  }
+});
+app.post("/api/vidiq/keywords", async (req, res) => {
+  if (!requireGeminiKey(res)) return;
+  try {
+    const query = typeof req.body?.query === "string" ? req.body.query.trim().slice(0, 120) : "";
+    const niche = typeof req.body?.niche === "string" ? req.body.niche.trim().slice(0, 120) : "";
+    if (!query) {
+      res.status(400).json({ error: "EMPTY_QUERY", message: "Saisissez un mot-cl\xE9 ou un sujet \xE0 analyser." });
+      return;
+    }
+    const schema = {
+      type: "object",
+      properties: {
+        summary: { type: "string", description: "Analyse concise de la demande et de l'opportunit\xE9 \xE9ditoriale" },
+        keywords: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              term: { type: "string" },
+              intent: { type: "string", enum: ["D\xE9couverte", "Tutoriel", "Myst\xE8re", "D\xE9bat", "R\xE9f\xE9rence"] },
+              demandLevel: { type: "string", enum: ["Forte", "Moyenne", "Niche"] },
+              competitionLevel: { type: "string", enum: ["Faible", "Mod\xE9r\xE9e", "\xC9lev\xE9e"] },
+              opportunity: { type: "string", enum: ["Excellente", "Bonne", "Satur\xE9e"] },
+              sampleTitle: { type: "string", description: "Id\xE9e de titre vid\xE9o courte autour de ce mot-cl\xE9" }
+            },
+            required: ["term", "intent", "demandLevel", "competitionLevel", "opportunity", "sampleTitle"]
+          },
+          description: "10 \xE0 12 mots-cl\xE9s connexes et longue tra\xEEne en fran\xE7ais"
+        },
+        angles: {
+          type: "array",
+          items: { type: "string" },
+          description: "4 angles diff\xE9renciants pour sortir du lot"
+        },
+        questionsAsked: {
+          type: "array",
+          items: { type: "string" },
+          description: "5 questions que le public tape r\xE9ellement sur ce sujet"
+        }
+      },
+      required: ["summary", "keywords", "angles", "questionsAsked"]
+    };
+    const interaction = await ai().interactions.create({
+      model: VIDIQ_MODEL(),
+      store: false,
+      system_instruction: "Tu es un sp\xE9cialiste recherche de mots-cl\xE9s YouTube francophone. Important : tu fournis des estimations qualitatives IA honn\xEAtes (jamais de faux volumes mensuels chiffr\xE9s pr\xE9sent\xE9s comme des donn\xE9es API live). R\xE9ponds en JSON valide.",
+      input: `Requ\xEAte principale : ${query}
+Niche de la cha\xEEne : ${niche || "G\xE9n\xE9raliste francophone / documentaire / foi"}
+G\xE9n\xE8re un cluster de mots-cl\xE9s, intentions, estimations qualitatives de demande et concurrence, angles et questions recherch\xE9es.`,
+      response_format: { type: "text", mime_type: "application/json", schema }
+    });
+    const raw = interaction.output_text?.trim();
+    if (!raw) {
+      res.status(502).json({ error: "EMPTY_RESPONSE", message: "R\xE9ponse mots-cl\xE9s vide." });
+      return;
+    }
+    res.json({ source: "gemini", model: VIDIQ_MODEL(), query, ...JSON.parse(raw) });
+  } catch (err) {
+    handleVidiqError("/api/vidiq/keywords", err, res);
+  }
+});
+app.post("/api/vidiq/ideas", async (req, res) => {
+  if (!requireGeminiKey(res)) return;
+  try {
+    const niche = typeof req.body?.niche === "string" ? req.body.niche.trim().slice(0, 160) : "";
+    const channelName = typeof req.body?.channelName === "string" ? req.body.channelName.trim().slice(0, 100) : "";
+    const currentTitle = typeof req.body?.currentTitle === "string" ? req.body.currentTitle.trim().slice(0, 140) : "";
+    const focus = typeof req.body?.focus === "string" ? req.body.focus.trim().slice(0, 160) : "";
+    const schema = {
+      type: "object",
+      properties: {
+        ideas: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              title: { type: "string", description: "Titre pr\xEAt \xE0 tourner \u2264 68 caract\xE8res" },
+              hook: { type: "string", description: "Premi\xE8re phrase d'accroche vid\xE9o" },
+              format: { type: "string", enum: ["Long 16:9", "Short 9:16", "S\xE9rie"] },
+              pillar: { type: "string", description: "Th\xE9matique (ex: Myst\xE8re, Science & Foi, Histoire, Analyse)" },
+              whyNow: { type: "string", description: "Pourquoi ce sujet capte l'attention" },
+              potential: { type: "string", enum: ["Tr\xE8s fort", "Fort", "Constant"] },
+              suggestedDurationMin: { type: "integer" }
+            },
+            required: ["title", "hook", "format", "pillar", "whyNow", "potential", "suggestedDurationMin"]
+          },
+          description: "6 id\xE9es de vid\xE9os originales en fran\xE7ais"
+        },
+        trends: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              topic: { type: "string" },
+              angle: { type: "string" },
+              urgency: { type: "string", enum: ["Chaud", "\xC0 pr\xE9parer", "Evergreen"] }
+            },
+            required: ["topic", "angle", "urgency"]
+          },
+          description: "4 tendances ou sujets porteurs \xE0 exploiter"
+        },
+        contentGaps: {
+          type: "array",
+          items: { type: "string" },
+          description: "3 opportunit\xE9s sous-trait\xE9es par la concurrence"
+        }
+      },
+      required: ["ideas", "trends", "contentGaps"]
+    };
+    const interaction = await ai().interactions.create({
+      model: VIDIQ_MODEL(),
+      store: false,
+      system_instruction: "Tu es un directeur \xE9ditorial YouTube francophone. Pour les th\xE8mes bibliques ou historiques li\xE9s \xE0 la foi, respecte Louis Segond 1910 et n'invente jamais de verset. Donne des id\xE9es vari\xE9es, concr\xE8tes, avec des accroches imm\xE9diates. R\xE9ponds uniquement en JSON valide.",
+      input: `Cha\xEEne : ${channelName || "Non renseign\xE9e"}
+Niche : ${niche || "Documentaires, myst\xE8res historiques, science et foi"}
+Projet en cours : ${currentTitle || "Aucun"}
+Orientation demand\xE9e : ${focus || "M\xE9lange de formats viraux et de sujets evergreen"}
+
+Propose 6 id\xE9es du jour pr\xEAtes \xE0 lancer, 4 tendances \xE9ditoriales et 3 angles sous-exploit\xE9s.`,
+      response_format: { type: "text", mime_type: "application/json", schema }
+    });
+    const raw = interaction.output_text?.trim();
+    if (!raw) {
+      res.status(502).json({ error: "EMPTY_RESPONSE", message: "R\xE9ponse id\xE9es vide." });
+      return;
+    }
+    res.json({ source: "gemini", model: VIDIQ_MODEL(), ...JSON.parse(raw) });
+  } catch (err) {
+    handleVidiqError("/api/vidiq/ideas", err, res);
+  }
+});
+app.post("/api/vidiq/thumbnail-plan", async (req, res) => {
+  if (!requireGeminiKey(res)) return;
+  try {
+    const prompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim().slice(0, 600) : "";
+    const styleName = typeof req.body?.styleName === "string" ? req.body.styleName.trim().slice(0, 80) : "Visage et titre";
+    const styleDesc = typeof req.body?.styleDesc === "string" ? req.body.styleDesc.trim().slice(0, 200) : "";
+    const projectTitle = typeof req.body?.projectTitle === "string" ? req.body.projectTitle.trim().slice(0, 140) : "";
+    const myFace = Boolean(req.body?.myFace);
+    const includeText = req.body?.includeText !== false;
+    const schema = {
+      type: "object",
+      properties: {
+        headline: { type: "string", description: "Accroche ultra-courte 2 \xE0 4 mots max en majuscules (vide si texte d\xE9sactiv\xE9)" },
+        subBadge: { type: "string", description: "Court badge optionnel 1 \xE0 2 mots (ex: PREUVE, CHOC, 2027) ou vide" },
+        accentColor: { type: "string", description: "Couleur hex vive recommand\xE9e pour le mot fort (ex: #FACC15, #EF4444, #38BDF8)" },
+        imagePrompt: {
+          type: "string",
+          description: "Detailed English image generation prompt (16:9 YouTube thumbnail photography/illustration, crisp lighting, strong subject separation, NO text, NO letters, NO watermark)"
+        },
+        compositionNotes: { type: "string", description: "Conseil de cadrage et contraste en 1 phrase en fran\xE7ais" },
+        variants: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              headline: { type: "string" },
+              subBadge: { type: "string" },
+              angle: { type: "string" }
+            },
+            required: ["headline", "subBadge", "angle"]
+          },
+          description: "3 variantes A/B de texte \xE0 tester"
+        }
+      },
+      required: ["headline", "subBadge", "accentColor", "imagePrompt", "compositionNotes", "variants"]
+    };
+    const interaction = await ai().interactions.create({
+      model: VIDIQ_MODEL(),
+      store: false,
+      system_instruction: "Tu es un directeur artistique de miniatures YouTube \xE0 tr\xE8s fort taux de clic (CTR). Le champ imagePrompt DOIT \xEAtre en anglais, cin\xE9matique, tr\xE8s contrast\xE9, SANS aucun texte ni lettre ni filigrane. Les textes d'overlay fran\xE7ais doivent \xEAtre ultra-courts (lisibles sur t\xE9l\xE9phone). R\xE9ponds uniquement en JSON valide.",
+      input: `Style s\xE9lectionn\xE9 : ${styleName} (${styleDesc})
+Titre du projet : ${projectTitle}
+Id\xE9e de miniature : ${prompt || projectTitle}
+Inclure un visage humain / cr\xE9ateur expressif : ${myFace ? "OUI" : "NON"}
+Afficher un texte sur la miniature : ${includeText ? "OUI" : "NON (laisse headline et subBadge vides)"}`,
+      response_format: { type: "text", mime_type: "application/json", schema }
+    });
+    const raw = interaction.output_text?.trim();
+    if (!raw) {
+      res.status(502).json({ error: "EMPTY_RESPONSE", message: "Plan miniature vide." });
+      return;
+    }
+    res.json({ source: "gemini", model: VIDIQ_MODEL(), ...JSON.parse(raw) });
+  } catch (err) {
+    handleVidiqError("/api/vidiq/thumbnail-plan", err, res);
+  }
+});
+app.post("/api/vidiq/coach", async (req, res) => {
+  if (!requireGeminiKey(res)) return;
+  try {
+    const messages = Array.isArray(req.body?.messages) ? req.body.messages.slice(-16) : [];
+    const context = typeof req.body?.context === "string" ? req.body.context.slice(0, 2200) : "";
+    const transcript = messages.map((m) => `${m?.role === "user" ? "Cr\xE9ateur" : "Coach"}: ${String(m?.text || "").slice(0, 1200)}`).join("\n");
+    const schema = {
+      type: "object",
+      properties: {
+        reply: { type: "string", description: "R\xE9ponse claire, directe, structur\xE9e et actionnable en fran\xE7ais (sans markdown lourd)" },
+        actionItems: {
+          type: "array",
+          items: { type: "string" },
+          description: "2 \xE0 3 actions imm\xE9diates concr\xE8tes"
+        },
+        followUps: {
+          type: "array",
+          items: { type: "string" },
+          description: "2 \xE0 3 questions courtes que le cr\xE9ateur peut poser ensuite"
+        }
+      },
+      required: ["reply", "actionItems", "followUps"]
+    };
+    const interaction = await ai().interactions.create({
+      model: VIDIQ_MODEL(),
+      store: false,
+      system_instruction: "Tu es le Coach Strat\xE9gie YouTube & Montage Vid\xE9o int\xE9gr\xE9 \xE0 Duo Cut Studio. Tu analyses les vrais projets du cr\xE9ateur (sc\xE8nes, dur\xE9e, hook, rythme, SEO, miniature, appel \xE0 l'action). Sois direct, bienveillant et tr\xE8s concret. Pour tout th\xE8me biblique, respecte strictement Louis Segond 1910 sans inventer de verset. R\xE9ponds uniquement en JSON valide.",
+      input: `Contexte du projet actuel :
+${context || "Aucun d\xE9tail fourni."}
+
+\xC9change :
+${transcript}`,
+      response_format: { type: "text", mime_type: "application/json", schema }
+    });
+    const raw = interaction.output_text?.trim();
+    if (!raw) {
+      res.status(502).json({ error: "EMPTY_RESPONSE", message: "R\xE9ponse coach vide." });
+      return;
+    }
+    res.json({ source: "gemini", model: VIDIQ_MODEL(), ...JSON.parse(raw) });
+  } catch (err) {
+    handleVidiqError("/api/vidiq/coach", err, res);
+  }
+});
+app.post("/api/vidiq/shorts", async (req, res) => {
+  if (!requireGeminiKey(res)) return;
+  try {
+    const title = typeof req.body?.title === "string" ? req.body.title.trim().slice(0, 140) : "";
+    const scenes = Array.isArray(req.body?.scenes) ? req.body.scenes.slice(0, 60) : [];
+    if (scenes.length === 0) {
+      res.status(400).json({ error: "NO_SCENES", message: "Le projet ne contient aucune sc\xE8ne \xE0 d\xE9couper en Short." });
+      return;
+    }
+    const serialized = scenes.map((s, idx) => `#${idx + 1} [${Math.round(Number(s.startTime) || 0)}s - ${Math.round((Number(s.startTime) || 0) + (Number(s.duration) || 0))}s] (${s.chapter || ""}): ${String(s.narration || "").slice(0, 260)}`).join("\n");
+    const schema = {
+      type: "object",
+      properties: {
+        clips: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              shortTitle: { type: "string", description: "Titre punchy Short \u2264 60 caract\xE8res" },
+              hookLine: { type: "string", description: "Texte affich\xE9 d\xE8s la 1\xE8re seconde en 9:16" },
+              startSceneIndex: { type: "integer", description: "Index 1-based de la premi\xE8re sc\xE8ne" },
+              endSceneIndex: { type: "integer", description: "Index 1-based de la derni\xE8re sc\xE8ne" },
+              whyViral: { type: "string", description: "Raison de r\xE9tention / boucle" },
+              hashtags: { type: "array", items: { type: "string" } }
+            },
+            required: ["shortTitle", "hookLine", "startSceneIndex", "endSceneIndex", "whyViral", "hashtags"]
+          },
+          description: "3 extraits Shorts (30\u201360s id\xE9aux) s\xE9lectionn\xE9s parmi les sc\xE8nes"
+        }
+      },
+      required: ["clips"]
+    };
+    const interaction = await ai().interactions.create({
+      model: VIDIQ_MODEL(),
+      store: false,
+      system_instruction: "Tu es un monteur expert YouTube Shorts / Reels / TikTok. S\xE9lectionne les s\xE9quences les plus autonomes, intrigantes et \xE9motionnelles de la vid\xE9o longue (viser id\xE9alement 25 \xE0 60 secondes). R\xE9ponds uniquement en JSON valide.",
+      input: `Projet : ${title}
+Sc\xE8nes disponibles :
+${serialized}
+
+Propose 3 extraits Shorts \xE0 fort potentiel de r\xE9tention.`,
+      response_format: { type: "text", mime_type: "application/json", schema }
+    });
+    const raw = interaction.output_text?.trim();
+    if (!raw) {
+      res.status(502).json({ error: "EMPTY_RESPONSE", message: "R\xE9ponse Shorts vide." });
+      return;
+    }
+    res.json({ source: "gemini", model: VIDIQ_MODEL(), ...JSON.parse(raw) });
+  } catch (err) {
+    handleVidiqError("/api/vidiq/shorts", err, res);
+  }
+});
 async function startServer() {
   if (!isProduction) {
     const { createServer: createViteServer } = await import("vite");

@@ -45,6 +45,8 @@ import {
 } from "../engine/ctaRenderer";
 
 import { CURRENT_KEY, deleteProject, loadProject, newId, saveProject } from "../lib/projectStore";
+import type { SeoPackTransfer } from "../engine/vidiqAudit";
+import type { VidiqSection } from "../lib/vidiqStore";
 
 const STORAGE_KEY = "duo-cut-studio-project-v1";
 
@@ -695,6 +697,12 @@ interface EditorContextValue {
   setThumbnailModalOpen: (v: boolean) => void;
   youtubeModalOpen: boolean;
   setYoutubeModalOpen: (v: boolean) => void;
+  vidiqModalOpen: boolean;
+  vidiqInitialSection: VidiqSection;
+  openVidiq: (section?: VidiqSection) => void;
+  closeVidiq: () => void;
+  pendingSeoPack: SeoPackTransfer | null;
+  setPendingSeoPack: (pack: SeoPackTransfer | null) => void;
   thumbnailBlob: Blob | null;
   setThumbnailBlob: (b: Blob | null) => void;
   thumbnailPreviewUrl: string | null;
@@ -748,6 +756,14 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [thumbnailModalOpen, setThumbnailModalOpen] = useState(false);
   const [youtubeModalOpen, setYoutubeModalOpen] = useState(false);
+  const [vidiqModalOpen, setVidiqModalOpen] = useState(false);
+  const [vidiqInitialSection, setVidiqInitialSection] = useState<VidiqSection>("thumbnails");
+  const [pendingSeoPack, setPendingSeoPack] = useState<SeoPackTransfer | null>(null);
+  const openVidiq = useCallback((section: VidiqSection = "thumbnails") => {
+    setVidiqInitialSection(section);
+    setVidiqModalOpen(true);
+  }, []);
+  const closeVidiq = useCallback(() => setVidiqModalOpen(false), []);
   const [thumbnailBlob, setThumbnailBlob] = useState<Blob | null>(null);
   const [thumbnailPreviewUrl, setThumbnailPreviewUrl] = useState<string | null>(null);
   const [exportedVideoBlob, setExportedVideoBlob] = useState<Blob | null>(null);
@@ -1084,7 +1100,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (autoModalOpen || exportModalOpen || thumbnailModalOpen || youtubeModalOpen) return;
+      if (autoModalOpen || exportModalOpen || thumbnailModalOpen || youtubeModalOpen || vidiqModalOpen) return;
 
       if (e.code === "Space") {
         e.preventDefault();
@@ -1113,7 +1129,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [autoModalOpen, exportModalOpen, thumbnailModalOpen, youtubeModalOpen, togglePlay, undo, redo, deleteSelected, setCurrentTime, showToast]);
+  }, [autoModalOpen, exportModalOpen, thumbnailModalOpen, youtubeModalOpen, vidiqModalOpen, togglePlay, undo, redo, deleteSelected, setCurrentTime, showToast]);
 
   const value: EditorContextValue = {
     project,
@@ -1149,6 +1165,12 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setThumbnailModalOpen,
     youtubeModalOpen,
     setYoutubeModalOpen,
+    vidiqModalOpen,
+    vidiqInitialSection,
+    openVidiq,
+    closeVidiq,
+    pendingSeoPack,
+    setPendingSeoPack,
     thumbnailBlob,
     setThumbnailBlob,
     thumbnailPreviewUrl,

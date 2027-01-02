@@ -43,6 +43,8 @@ export const YouTubePublishModal: React.FC = () => {
     exportedVideoFilename,
     setExportedVideoBlob,
     setExportedVideoFilename,
+    pendingSeoPack,
+    setPendingSeoPack,
     showToast,
   } = useEditor();
 
@@ -161,14 +163,27 @@ export const YouTubePublishModal: React.FC = () => {
     }
   }, [youtubeModalOpen, token, channel, loadingChannel]);
 
-  // SEO et tags générés automatiquement pour chaque nouveau script
   const seoDone = React.useRef("");
+  // Apply SEO pack transferred from Croissance IQ (VidIQ suite)
+  useEffect(() => {
+    if (!youtubeModalOpen || !pendingSeoPack) return;
+    if (pendingSeoPack.title) setTitle(pendingSeoPack.title);
+    if (pendingSeoPack.description) setDescription(pendingSeoPack.description);
+    if (Array.isArray(pendingSeoPack.tags) && pendingSeoPack.tags.length > 0) {
+      setTagsInput(pendingSeoPack.tags.join(", "));
+    }
+    if (pendingSeoPack.pinnedComment) setPinnedComment(pendingSeoPack.pinnedComment);
+    seoDone.current = project.scenes.map((s) => s.narration).join(" ");
+    setPendingSeoPack(null);
+  }, [youtubeModalOpen, pendingSeoPack, project.scenes, setPendingSeoPack]);
+
+  // SEO et tags générés automatiquement pour chaque nouveau script
   React.useEffect(() => {
     const script = project.scenes.map((s) => s.narration).join(" ");
-    if (!youtubeModalOpen || seoDone.current === script) return;
+    if (!youtubeModalOpen || seoDone.current === script || pendingSeoPack) return;
     seoDone.current = script;
     handleGenerateSeo();
-  }, [youtubeModalOpen, project.scenes]);
+  }, [youtubeModalOpen, project.scenes, pendingSeoPack]);
 
   if (!youtubeModalOpen) return null;
 

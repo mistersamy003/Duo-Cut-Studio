@@ -14,6 +14,7 @@ import { AutoVideoModal } from "./components/AutoVideoModal";
 import { ExportModal } from "./components/ExportModal";
 import { ThumbnailModal } from "./components/ThumbnailModal";
 import { YouTubePublishModal } from "./components/YouTubePublishModal";
+import { VidiqStudioModal } from "./components/VidiqStudioModal";
 import { AssistantChat } from "./components/AssistantChat";
 import { OfflineIndicator } from "./components/OfflineIndicator";
 import { UpdateNotification } from "./components/UpdateButton";
@@ -21,7 +22,7 @@ import { UpdateNotification } from "./components/UpdateButton";
 type MobileDrawer = "none" | "left" | "inspector";
 
 const StudioShell: React.FC = () => {
-  const { toast } = useEditor();
+  const { toast, vidiqModalOpen, vidiqInitialSection, closeVidiq } = useEditor();
   const [mobileDrawer, setMobileDrawer] = useState<MobileDrawer>("none");
 
   const toggleLeft = () =>
@@ -83,6 +84,11 @@ const StudioShell: React.FC = () => {
       <ExportModal />
       <ThumbnailModal />
       <YouTubePublishModal />
+      <VidiqStudioModal
+        open={vidiqModalOpen}
+        initialSection={vidiqInitialSection}
+        onClose={closeVidiq}
+      />
 
       {/* Indicateur hors ligne PWA & notification MAJ desktop */}
       <OfflineIndicator />

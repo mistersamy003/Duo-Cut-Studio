@@ -8,6 +8,7 @@ import {
   Redo2,
   RotateCcw,
   SlidersHorizontal,
+  TrendingUp,
   Undo2,
   Wand2,
   Youtube,
@@ -40,6 +41,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     setExportModalOpen,
     setThumbnailModalOpen,
     setYoutubeModalOpen,
+    openVidiq,
     showToast,
   } = useEditor();
 
@@ -133,6 +135,16 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           <ImageIcon className="w-3.5 h-3.5 text-[#FACC15]" />
           <span className="hidden md:inline">Miniature</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openVidiq("thumbnails")}
+          title="Ouvrir Croissance IQ (style VidIQ + Montage Pro)"
+          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs font-semibold text-[#BFDBFE] bg-[#172033] hover:bg-[#1F2C45] border border-[#2B4068] transition-colors whitespace-nowrap shrink-0"
+        >
+          <TrendingUp className="w-3.5 h-3.5 text-[#60A5FA]" />
+          <span className="hidden md:inline">Croissance IQ</span>
         </button>
 
         <div
