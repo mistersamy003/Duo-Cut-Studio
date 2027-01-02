@@ -44,6 +44,8 @@ import {
   DEFAULT_CTA_SETTINGS,
 } from "../engine/ctaRenderer";
 
+import { CURRENT_KEY, deleteProject, loadProject, newId, saveProject } from "../lib/projectStore";
+
 const STORAGE_KEY = "duo-cut-studio-project-v1";
 
 function withDefaultCta(project: ProjectState): ProjectState {
@@ -155,7 +157,8 @@ type Action =
   | { type: "CLEAR_IMPORTED_VOICE" }
   | { type: "TOGGLE_SFX_MUTE" }
   | { type: "INJECT_GENERATED_SCRIPT"; payload: GeneratedScriptResponse; usePollinations: boolean; aspectRatio: AspectRatio }
-  | { type: "RESET_DEMO_PROJECT" };
+  | { type: "RESET_DEMO_PROJECT" }
+  | { type: "LOAD_PROJECT"; project: ProjectState };
 
 function pushHistory(state: HistoryState, next: ProjectState): HistoryState {
   const past = [...state.past.slice(-24), state.present];
@@ -166,6 +169,9 @@ function editorReducer(state: HistoryState, action: Action): HistoryState {
   const p = state.present;
 
   switch (action.type) {
+    case "LOAD_PROJECT":
+      return { past: [], present: action.project, future: [] };
+
     case "UNDO": {
       if (state.past.length === 0) return state;
       const previous = state.past[state.past.length - 1];
@@ -700,6 +706,10 @@ interface EditorContextValue {
   toast: string | null;
   showToast: (msg: string) => void;
   voiceAudioBufferRef: React.MutableRefObject<AudioBuffer | null>;
+  projectId: string;
+  openProject: (id: string) => Promise<void>;
+  createProject: (name: string, ratio: AspectRatio) => Promise<void>;
+  removeProject: (id: string) => Promise<void>;
   dispatch: React.Dispatch<Action>;
   regenerateSceneImage: (sceneId: string) => void;
   activeScene: SceneClip | null;
@@ -751,18 +761,6 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
-
-  // Persist project to localStorage (debounced)
-  useEffect(() => {
-    const id = window.setTimeout(() => {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
-      } catch {
-        // Quota full or blocked
-      }
-    }, 600);
-    return () => window.clearTimeout(id);
-  }, [project]);
 
   // Keep refs updated for the animation loop
   const timeRef = useRef(0);
@@ -841,6 +839,67 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return next;
     });
   }, []);
+
+  // Projets : reprise du dernier, puis sauvegarde automatique
+  const [projectId, setProjectId] = useState(() => localStorage.getItem(CURRENT_KEY) || newId());
+  const [ready, setReady] = useState(false);
+
+  const show = useCallback((id: string, next: ProjectState) => {
+    pause();
+    voiceAudioBufferRef.current = null;
+    dispatch({ type: "LOAD_PROJECT", project: next });
+    setProjectId(id);
+    localStorage.setItem(CURRENT_KEY, id);
+    timeRef.current = 0;
+    setCurrentTimeState(0);
+    setSelected(next.scenes[0] ? { kind: "scene", id: next.scenes[0].id } : null);
+    setThumbnailBlob(null);
+    setThumbnailPreviewUrl(null);
+    setExportedVideoBlob(null);
+    setExportedVideoFilename(null);
+  }, [pause]);
+
+  useEffect(() => {
+    loadProject(projectId)
+      .then((stored) => {
+        if (stored) show(projectId, withDefaultCta(stored));
+        else localStorage.setItem(CURRENT_KEY, projectId);
+        setReady(true);
+      })
+      .catch(() => showToast("Sauvegarde indisponible : stockage bloqué"));
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    const id = window.setTimeout(() => {
+      saveProject(projectId, project).catch(() => showToast("Sauvegarde impossible : stockage plein ?"));
+    }, 600);
+    return () => window.clearTimeout(id);
+  }, [project, projectId, ready]);
+
+  const openProject = useCallback(async (id: string) => {
+    if (id === projectId) return;
+    await saveProject(projectId, projectRef.current);
+    const next = await loadProject(id);
+    if (!next) throw new Error("Projet introuvable");
+    show(id, withDefaultCta(next));
+  }, [projectId, show]);
+
+  const createProject = useCallback(async (name: string, ratio: AspectRatio) => {
+    await saveProject(projectId, projectRef.current);
+    const base = createInitialAtlantisProject();
+    const blank = withDefaultCta({
+      ...base, projectName: name, aspectRatio: ratio,
+      scenes: [], subtitles: [], sfxClips: [], mediaLibrary: [], ctaSettings: undefined,
+      voiceSettings: { ...base.voiceSettings, importedAudioUrl: undefined, importedAudioName: undefined, importedAudioDuration: undefined, importedWaveform: undefined },
+      musicSettings: { ...base.musicSettings, trackId: "none", customAudioUrl: undefined, customAudioName: undefined },
+    });
+    const id = newId();
+    await saveProject(id, blank);
+    show(id, blank);
+  }, [projectId, show]);
+
+  const removeProject = useCallback((id: string) => deleteProject(id), []);
 
   const toggleMute = useCallback(() => {
     setIsMuted((prev) => {
@@ -1101,6 +1160,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     toast,
     showToast,
     voiceAudioBufferRef,
+    projectId,
+    openProject,
+    createProject,
+    removeProject,
     dispatch,
     regenerateSceneImage,
     activeScene,

@@ -38,7 +38,23 @@ class StudioAudioEngine {
       this.sfxGain = this.ctx.createGain();
       this.exportDest = this.ctx.createMediaStreamDestination();
 
-      this.musicGain.connect(this.masterGain);
+      // Ducking : la musique baisse quand la voix importée parle (aperçu et export)
+      const duck = this.ctx.createGain();
+      const meter = this.ctx.createAnalyser();
+      const samples = new Float32Array(meter.fftSize);
+      this.voiceGain.connect(meter);
+      this.musicGain.connect(duck);
+      duck.connect(this.masterGain);
+      let lastVoice = -1;
+      window.setInterval(() => {
+        if (!this.ctx) return;
+        meter.getFloatTimeDomainData(samples);
+        const rms = Math.sqrt(samples.reduce((a, x) => a + x * x, 0) / samples.length);
+        const now = this.ctx.currentTime;
+        if (rms > 0.02) lastVoice = now;
+        const talking = lastVoice >= 0 && now - lastVoice < 0.35;
+        duck.gain.setTargetAtTime(talking ? 0.3 : 1, now, talking ? 0.08 : 0.3);
+      }, 50);
       this.voiceGain.connect(this.masterGain);
       this.sfxGain.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);

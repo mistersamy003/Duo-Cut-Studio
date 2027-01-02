@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   Download,
   Film,
+  FolderOpen,
   Image as ImageIcon,
   PanelLeft,
   Redo2,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import { useEditor } from "../store/useEditorStore";
 import { formatRulerTime } from "../engine/canvasRenderer";
+import { ProjectsModal } from "./ProjectsModal";
 import { PWAInstallButton } from "./PWAInstallButton";
 
 interface TopBarProps {
@@ -42,6 +44,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   } = useEditor();
 
   const [editingName, setEditingName] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false);
 
   return (
     <header className="h-14 shrink-0 bg-[#141418] border-b border-[#27272A] px-2.5 sm:px-4 pt-[env(safe-area-inset-top)] flex items-center justify-between gap-2 select-none">
@@ -69,6 +72,12 @@ export const TopBar: React.FC<TopBarProps> = ({
             Duo Cut Studio
           </span>
         </div>
+
+        <button type="button" onClick={() => setProjectsOpen(true)} title="Nouveau projet ou projet récent" aria-label="Projets"
+          className="flex p-2 rounded-lg bg-[#202028] hover:bg-[#2A2A35] text-[#E4E4E7] shrink-0">
+          <FolderOpen className="w-4 h-4" />
+        </button>
+        {projectsOpen && <ProjectsModal onClose={() => setProjectsOpen(false)} />}
 
         <span className="text-[#3F3F46] hidden xl:inline" aria-hidden="true">
           /

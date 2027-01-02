@@ -52,6 +52,7 @@ export const VideoPreview: React.FC = () => {
   } = useEditor();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [safeZones, setSafeZones] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragTarget | null>(null);
 
@@ -365,6 +366,18 @@ export const VideoPreview: React.FC = () => {
             height={dims.height}
             className="w-full h-full object-contain block pointer-events-none"
           />
+          {project.aspectRatio === "9:16" && (
+            <>
+              {safeZones && (
+                <div aria-hidden="true" className="absolute top-[12%] bottom-[22%] left-[5%] right-[15%] border border-dashed border-[#FACC15]/80 pointer-events-none" />
+              )}
+              <button type="button" onClick={() => setSafeZones((v) => !v)} aria-pressed={safeZones}
+                title="Zones masquées par TikTok et Instagram (repères approximatifs)"
+                className="absolute top-2 left-2 z-10 px-2 py-1 rounded bg-black/60 text-[10px] text-white">
+                Zones sûres
+              </button>
+            </>
+          )}
 
           {/* Subtle center snap guideline during dragging */}
           {draggingKind && snapCenterX && (
